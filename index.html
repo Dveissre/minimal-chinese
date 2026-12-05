@@ -1,0 +1,294 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="theme-color" content="#f6f4ef">
+    <title>简而言之 — Minimal Chinese</title>
+    <link rel="icon"
+        href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='6' fill='%23b83b2e'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-family='serif' font-size='34' font-weight='700' fill='%23f6f4ef'%3E简%3C/text%3E%3C/svg%3E">
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link
+        href="https://fonts.googleapis.com/css2?family=Noto+Sans+SC:wght@400;500;600&family=Noto+Serif+SC:wght@500;700&display=swap"
+        rel="stylesheet">
+    <link rel="stylesheet" href="style.css">
+</head>
+
+<body>
+    <div class="site-shell">
+        <header class="top-nav">
+            <button id="brand-btn" class="brand" type="button" title="返回首页">
+                <span class="brand-cn">简而言之</span>
+                <span class="brand-en">MINIMAL CHINESE</span>
+            </button>
+
+            <div class="nav-actions">
+                <button id="open-rules-btn" class="button button-ghost button-nav" type="button">玩法</button>
+                <button id="open-settings-btn" class="button button-ghost button-nav" type="button">
+                    <span id="api-status-dot" class="status-dot is-unconfigured" aria-hidden="true"></span>
+                    <span>AI 设置</span>
+                </button>
+            </div>
+        </header>
+
+        <main id="main-content">
+            <!-- Start Screen -->
+            <section id="start-screen" class="start-screen" aria-labelledby="start-title">
+                <div class="start-copy">
+                    <h1 id="start-title" class="start-title">简而言之</h1>
+                    <p class="start-subtitle">MINIMAL CHINESE</p>
+
+                    <div class="start-buttons">
+                        <button id="resume-game-btn" class="button button-primary button-large" type="button" hidden>
+                            继续对局
+                        </button>
+                        <button id="start-game-btn" class="button button-primary button-large" type="button">
+                            开始
+                        </button>
+                    </div>
+
+                    <div id="start-api-banner" class="api-banner" hidden>
+                        <span>尚未配置 AI 接口</span>
+                        <button id="banner-settings-btn" class="link-btn" type="button">去配置</button>
+                    </div>
+                </div>
+
+                <footer class="start-credit">
+                    <p>Inspired by Matrix67's <a href="https://matrix67.itch.io/minimal-english" target="_blank" rel="noopener noreferrer">MINIMAL ENGLISH</a></p>
+                    <p>Created by fukurei</p>
+                </footer>
+            </section>
+
+            <!-- Game Screen -->
+            <section id="game-screen" class="game-screen" aria-label="对局进行中" hidden>
+                <div class="run-bar">
+                    <div class="run-bar-top">
+                        <div class="run-level-group">
+                            <span id="level-label" class="level-label">第 01 / 10 关</span>
+                            <button id="abandon-run-btn" class="text-btn" type="button">重来</button>
+                        </div>
+
+                        <dl class="run-stats" aria-label="当前资源">
+                            <div class="stat-item">
+                                <dt>生命</dt>
+                                <dd id="health-value">5</dd>
+                            </div>
+                            <div class="stat-item">
+                                <dt>换题</dt>
+                                <dd id="skips-value">5</dd>
+                            </div>
+                            <div class="stat-item">
+                                <dt>配额</dt>
+                                <dd id="bandwidth-value">50 字</dd>
+                            </div>
+                        </dl>
+                    </div>
+
+                    <ol id="run-progress" class="run-progress" aria-label="关卡进度"></ol>
+                </div>
+
+                <!-- Main Encounter Row -->
+                <section id="encounter-section" class="encounter-grid" aria-labelledby="target-concept">
+                    <div class="target-zone">
+                        <div class="target-tile" aria-live="polite">
+                            <h1 id="target-concept" class="target-char">梦</h1>
+                            <p id="target-gloss" class="target-gloss" title="仅用于为您锁定词义，不会发送给 AI">dream</p>
+                        </div>
+                        <div id="rule-summary" class="rule-summary"></div>
+                    </div>
+
+                    <div class="composer-zone">
+                        <div id="sentence-output" class="sentence-output" role="list" aria-label="已选单字序列">
+                            <p id="sentence-placeholder" class="sentence-placeholder">
+                                描述左侧目标字。点击下方单字加入，点击已选字移除，拖拽可调整顺序。
+                            </p>
+                        </div>
+
+                        <div class="composer-actions">
+                            <div class="composer-left-tools">
+                                <div class="word-count">
+                                    <span class="word-count-badge">字数</span>
+                                    <strong id="draft-count">0</strong>
+                                </div>
+                                <button id="clear-btn" class="button button-ghost button-sm" type="button">清空</button>
+                                <div id="last-attempt-bar" class="last-attempt-bar" hidden>
+                                    <span class="last-attempt-label">上次猜测</span>
+                                    <span id="last-attempt-guesses" class="last-attempt-guesses"></span>
+                                </div>
+                            </div>
+
+                            <div class="action-buttons">
+                                <button id="skip-btn" class="button button-outline" type="button">换题</button>
+                                <button id="submit-btn" class="button button-primary" type="button">
+                                    <span class="btn-label">发送给 AI</span>
+                                    <span class="btn-loading" aria-hidden="true">AI 推演中…</span>
+                                </button>
+                            </div>
+                        </div>
+
+                        <p id="composer-message" class="inline-message" aria-live="polite"></p>
+                    </div>
+                </section>
+
+                <!-- Vocabulary Section -->
+                <section class="lexicon-section" aria-labelledby="lexicon-title">
+                    <div class="lexicon-head">
+                        <h2 id="lexicon-title">可用字库</h2>
+                        <span id="lexicon-count" class="lexicon-count">可用 61 / 61 字</span>
+                    </div>
+                    <div id="word-bank" class="word-bank"></div>
+                </section>
+            </section>
+
+            <!-- Summary Screen -->
+            <section id="summary-screen" class="summary-screen" aria-labelledby="summary-title" hidden>
+                <div class="summary-head">
+                    <h1 id="summary-title" class="summary-title">通关</h1>
+                    <p id="summary-copy" class="summary-copy"></p>
+                </div>
+
+                <div id="summary-rows" class="summary-rows"></div>
+
+                <div class="summary-actions">
+                    <button id="summary-home-btn" class="button button-outline" type="button">返回首页</button>
+                    <button id="restart-game-btn" class="button button-primary button-large" type="button">再来一局</button>
+                </div>
+            </section>
+        </main>
+    </div>
+
+    <!-- Between-Level Roguelike Event Overlay (Reward / Pack Shop / Penalty / Anomia) -->
+    <div id="event-overlay" class="modal-overlay" hidden>
+        <div id="event-modal-card" class="modal-card event-modal-card" role="dialog" aria-modal="true" tabindex="-1">
+            <!-- Stage 1: Reward -->
+            <section id="reward-panel" class="event-stage" aria-labelledby="reward-title" hidden>
+                <div class="stage-panel-head">
+                    <p class="card-eyebrow">一之三</p>
+                    <h2 id="reward-title">补给</h2>
+                </div>
+                <div id="reward-options" class="choice-grid choice-grid-3"></div>
+            </section>
+
+            <!-- Stage 2: Word Pack Shop -->
+            <section id="word-pack-panel" class="event-stage" aria-labelledby="word-pack-title" hidden>
+                <div class="stage-panel-head">
+                    <p class="card-eyebrow">二之三</p>
+                    <h2 id="word-pack-title">交易</h2>
+                </div>
+                <div id="word-pack-options" class="choice-grid choice-grid-3"></div>
+                <p id="word-pack-message" class="inline-message" aria-live="polite"></p>
+                <div class="stage-footer">
+                    <button id="leave-word-pack-btn" class="button button-outline" type="button">跳过不买</button>
+                </div>
+            </section>
+
+            <!-- Stage 3: Penalty -->
+            <section id="penalty-panel" class="event-stage" aria-labelledby="penalty-title" hidden>
+                <div class="stage-panel-head">
+                    <p class="card-eyebrow">三之三</p>
+                    <h2 id="penalty-title">诅咒</h2>
+                </div>
+                <div id="penalty-options" class="choice-grid choice-grid-3"></div>
+                <p id="penalty-message" class="inline-message" aria-live="polite"></p>
+            </section>
+
+            <!-- Stage 3b: Anomia Word Loss -->
+            <section id="word-loss-panel" class="event-stage" aria-labelledby="word-loss-title" hidden>
+                <div class="stage-panel-head">
+                    <p class="card-eyebrow">失语</p>
+                    <h2 id="word-loss-title">永久禁用一组</h2>
+                </div>
+                <div id="word-loss-options" class="choice-grid choice-grid-3"></div>
+            </section>
+        </div>
+    </div>
+
+    <!-- Result Modal -->
+    <div id="result-overlay" class="modal-overlay" hidden>
+        <div id="result-panel" class="modal-card result-card" role="dialog" aria-modal="true"
+            aria-labelledby="result-title" tabindex="-1">
+            <p id="result-subtitle" class="card-eyebrow">AI 猜测结果</p>
+            <h2 id="result-title" class="result-title">猜中</h2>
+            <p id="result-detail" class="result-detail"></p>
+            <div id="result-guesses" class="result-guesses"></div>
+            <div class="modal-footer">
+                <button id="result-action-btn" class="button button-primary button-large" type="button">继续</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- API Settings Modal -->
+    <div id="settings-overlay" class="modal-overlay" hidden>
+        <div class="modal-card settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+            <div class="modal-head">
+                <h2 id="settings-title">AI 接口设置</h2>
+                <button id="close-settings-btn" class="icon-close" type="button" aria-label="关闭">×</button>
+            </div>
+
+            <form id="settings-form" class="settings-form">
+                <label class="field">
+                    <span class="field-label">服务预设</span>
+                    <select id="api-preset-select" class="input"></select>
+                    <span id="api-preset-hint" class="field-hint"></span>
+                </label>
+
+                <div id="byok-fields" class="byok-fields">
+                    <label class="field">
+                        <span class="field-label">接口地址（OpenAI 兼容 Chat Completions URL）</span>
+                        <input id="api-endpoint-input" class="input" type="url" required
+                            placeholder="https://api.siliconflow.cn/v1/chat/completions">
+                    </label>
+
+                    <label class="field">
+                        <span class="field-label">模型名称</span>
+                        <input id="api-model-input" class="input" type="text" required
+                            placeholder="XingChenAGI/Xing4.1-Preview">
+                    </label>
+
+                    <label class="field">
+                        <span class="field-label">API Key</span>
+                        <div class="input-row">
+                            <input id="api-key-input" class="input" type="password" autocomplete="off" required
+                                placeholder="sk-...">
+                            <button id="toggle-key-btn" class="button button-ghost" type="button">显示</button>
+                        </div>
+                    </label>
+                </div>
+
+                <label class="field">
+                    <span class="field-label">思考强度</span>
+                    <select id="api-reasoning-select" class="input"></select>
+                    <span id="api-reasoning-hint" class="field-hint"></span>
+                </label>
+
+                <p id="settings-feedback" class="inline-message" aria-live="polite"></p>
+
+                <div class="modal-footer modal-footer-between">
+                    <button id="test-api-btn" class="button button-outline" type="button">测试连接</button>
+                    <button id="save-api-btn" class="button button-primary" type="submit">保存配置</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Rules Modal -->
+    <div id="rules-overlay" class="modal-overlay" hidden>
+        <div class="modal-card rules-card" role="dialog" aria-modal="true" aria-label="玩法">
+            <button id="close-rules-btn" class="icon-close rules-close" type="button" aria-label="关闭">×</button>
+            <div class="rules-tiles" aria-label="你说字欲我知">
+                <span class="rules-tile">你</span>
+                <span class="rules-tile">说</span>
+                <span class="rules-tile">字</span>
+                <span class="rules-tile">欲</span>
+                <span class="rules-tile">我</span>
+                <span class="rules-tile">知</span>
+            </div>
+        </div>
+    </div>
+
+    <script type="module" src="./src/app.js"></script>
+</body>
+
+</html>

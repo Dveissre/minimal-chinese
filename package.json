@@ -1,0 +1,11 @@
+{
+  "name": "minimal-chinese",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "简而言之 — 受限单字猜字 Roguelike（Minimal English 中文单字版）",
+  "scripts": {
+    "validate": "node scripts/validate-data.mjs",
+    "test": "node scripts/validate-data.mjs && node --test tests/game-state.test.mjs"
+  }
+}
