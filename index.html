@@ -153,6 +153,7 @@
 
                 <div class="summary-actions">
                     <button id="summary-home-btn" class="button button-outline" type="button">返回首页</button>
+                    <button id="share-summary-btn" class="button button-outline" type="button">生成结算图</button>
                     <button id="restart-game-btn" class="button button-primary button-large" type="button">再来一局</button>
                 </div>
             </section>
@@ -403,6 +404,24 @@
                     <button id="save-api-btn" class="button button-primary" type="submit">保存配置</button>
                 </div>
             </form>
+        </div>
+    </div>
+
+    <!-- Share Summary Image Modal -->
+    <div id="share-overlay" class="modal-overlay" hidden>
+        <div class="modal-card share-card" role="dialog" aria-modal="true" aria-labelledby="share-title">
+            <div class="modal-head">
+                <h2 id="share-title">结算图</h2>
+                <button id="close-share-btn" class="icon-close" type="button" aria-label="关闭">×</button>
+            </div>
+            <div class="share-preview-wrap">
+                <img id="share-preview-img" class="share-preview-img" alt="简而言之结算图">
+            </div>
+            <p id="share-feedback" class="inline-message share-feedback" aria-live="polite"></p>
+            <div class="modal-footer share-footer">
+                <button id="copy-share-btn" class="button button-outline" type="button">复制图片</button>
+                <button id="download-share-btn" class="button button-primary" type="button">下载图片</button>
+            </div>
         </div>
     </div>
 

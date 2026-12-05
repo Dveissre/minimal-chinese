@@ -32,12 +32,14 @@ import {
     getUnlockedPackWords,
     getWordPack
 } from "./words.js";
+import { canvasToPngBlob, renderSummaryPoster } from "./share-image.js";
 
 let state = INITIAL_STATE;
 let metaState = loadMetaState();
 let apiConfig = loadApiConfig();
 let draggedDraftIndex = null;
 let renderedLexiconKey = null;
+let currentSharePoster = null;
 
 const EVENT_PHASES = new Set(["reward", "word-pack-shop", "penalty", "word-loss", "finale-intro"]);
 const CHALLENGE_SETUP_SET = new Set(CHALLENGE_SETUP_PHASES);
@@ -130,8 +132,15 @@ function cacheElements() {
         "summary-title",
         "summary-copy",
         "summary-home-btn",
+        "share-summary-btn",
         "restart-game-btn",
         "summary-rows",
+        "share-overlay",
+        "close-share-btn",
+        "share-preview-img",
+        "share-feedback",
+        "copy-share-btn",
+        "download-share-btn",
         "result-overlay",
         "result-panel",
         "result-subtitle",
@@ -208,6 +217,7 @@ function updateModalBodyClass() {
         || !el["difficulty-overlay"].hidden
         || !el["challenge-overlay"].hidden
         || !el["settings-overlay"].hidden
+        || !el["share-overlay"].hidden
         || !el["rules-overlay"].hidden;
     document.body.classList.toggle("modal-open", anyOpen);
 }
@@ -901,35 +911,11 @@ function renderChallengeSetupOverlay() {
     }
 }
 
-function renderSummaryScreen() {
-    const run = state.run;
-    if (!run || state.screen !== "summary") return;
-
+function getSummaryContext(run) {
     const effectivePhase = CHALLENGE_SETUP_SET.has(state.phase)
         ? state.challengeSetup?.previousPhase
         : state.phase;
     const isVictory = effectivePhase === "complete";
-    el["summary-title"].textContent = isVictory ? "通关" : "失败";
-    el["summary-title"].classList.toggle("is-failure", !isVictory);
-    const metaParts = [
-        `通关 ${run.cleared} / ${run.levels.length}`,
-        `用字 ${run.wordsTransmitted}`,
-        `提交 ${run.attempts}`,
-        `字包 ${run.ownedPackIds.length}`,
-        `余 ${run.bandwidth} 字`
-    ];
-    if (run.mode === "challenge") {
-        metaParts.unshift("挑战");
-    }
-    el["summary-copy"].replaceChildren(document.createTextNode(metaParts.join(" · ")));
-    if (isVictory && run.justUnlockedChallenge) {
-        el["summary-copy"].appendChild(document.createTextNode(" · "));
-        const unlockSpan = document.createElement("span");
-        unlockSpan.className = "summary-unlock-note";
-        unlockSpan.textContent = "已解锁挑战模式";
-        el["summary-copy"].appendChild(unlockSpan);
-    }
-
     const rows = [...run.completedLevels];
     if (!isVictory) {
         if (run.failedLevel) {
@@ -949,6 +935,34 @@ function renderSummaryScreen() {
                 });
             }
         }
+    }
+    return { isVictory, rows };
+}
+
+function renderSummaryScreen() {
+    const run = state.run;
+    if (!run || state.screen !== "summary") return;
+
+    const { isVictory, rows } = getSummaryContext(run);
+    el["summary-title"].textContent = isVictory ? "通关" : "失败";
+    el["summary-title"].classList.toggle("is-failure", !isVictory);
+    const metaParts = [
+        `通关 ${run.cleared} / ${run.levels.length}`,
+        `用字 ${run.wordsTransmitted}`,
+        `提交 ${run.attempts}`,
+        `字包 ${run.ownedPackIds.length}`,
+        `余 ${run.bandwidth} 字`
+    ];
+    if (run.mode === "challenge") {
+        metaParts.unshift("挑战");
+    }
+    el["summary-copy"].replaceChildren(document.createTextNode(metaParts.join(" · ")));
+    if (isVictory && run.justUnlockedChallenge) {
+        el["summary-copy"].appendChild(document.createTextNode(" · "));
+        const unlockSpan = document.createElement("span");
+        unlockSpan.className = "summary-unlock-note";
+        unlockSpan.textContent = "已解锁挑战模式";
+        el["summary-copy"].appendChild(unlockSpan);
     }
 
     el["summary-screen"].classList.toggle("is-compact", rows.length > 10);
@@ -1238,6 +1252,60 @@ function bindEvents() {
         dispatch({ type: "RETURN_START" }, { persist: false });
     });
 
+    // Share Summary Poster Modal
+    const closeShareModal = () => {
+        el["share-overlay"].hidden = true;
+        updateModalBodyClass();
+    };
+    el["share-summary-btn"].addEventListener("click", async () => {
+        const run = state.run;
+        if (!run || state.screen !== "summary") return;
+        const { isVictory, rows } = getSummaryContext(run);
+        el["share-summary-btn"].disabled = true;
+        try {
+            currentSharePoster = await renderSummaryPoster({ run, isVictory, rows });
+            el["share-preview-img"].src = currentSharePoster.dataUrl;
+            const canCopy = Boolean(navigator.clipboard?.write && typeof window.ClipboardItem === "function");
+            el["copy-share-btn"].hidden = !canCopy;
+            el["share-feedback"].classList.remove("is-success", "is-error");
+            el["share-feedback"].textContent = "移动端可长按图片保存";
+            el["share-overlay"].hidden = false;
+            updateModalBodyClass();
+        } finally {
+            el["share-summary-btn"].disabled = false;
+        }
+    });
+    el["close-share-btn"].addEventListener("click", closeShareModal);
+    el["share-overlay"].addEventListener("click", (event) => {
+        if (event.target === el["share-overlay"]) closeShareModal();
+    });
+    el["copy-share-btn"].addEventListener("click", async () => {
+        if (!currentSharePoster) return;
+        try {
+            const blob = await canvasToPngBlob(currentSharePoster.canvas);
+            await navigator.clipboard.write([new window.ClipboardItem({ "image/png": blob })]);
+            el["share-feedback"].classList.remove("is-error");
+            el["share-feedback"].classList.add("is-success");
+            el["share-feedback"].textContent = "已复制图片到剪贴板";
+        } catch {
+            el["share-feedback"].classList.remove("is-success");
+            el["share-feedback"].classList.add("is-error");
+            el["share-feedback"].textContent = "当前浏览器不支持直接复制，请点击下载或长按保存";
+        }
+    });
+    el["download-share-btn"].addEventListener("click", () => {
+        if (!currentSharePoster) return;
+        const link = document.createElement("a");
+        link.href = currentSharePoster.dataUrl;
+        link.download = currentSharePoster.filename;
+        document.body.appendChild(link);
+        link.click();
+        link.remove();
+        el["share-feedback"].classList.remove("is-error");
+        el["share-feedback"].classList.add("is-success");
+        el["share-feedback"].textContent = `已开始下载 ${currentSharePoster.filename}`;
+    });
+
     // Settings Modal
     el["open-settings-btn"].addEventListener("click", () => openSettingsModal());
     el["banner-settings-btn"].addEventListener("click", () => openSettingsModal());
@@ -1314,6 +1382,7 @@ function bindEvents() {
     window.addEventListener("keydown", (event) => {
         if (event.key === "Escape") {
             if (!el["settings-overlay"].hidden) closeSettingsModal();
+            if (!el["share-overlay"].hidden) closeShareModal();
             if (!el["rules-overlay"].hidden) closeRules();
             if (!el["difficulty-overlay"].hidden) closeDifficultyModal();
             if (!el["challenge-overlay"].hidden && state.phase === "challenge-allocate") {
@@ -1325,6 +1394,7 @@ function bindEvents() {
         if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
         if (
             !el["settings-overlay"].hidden
+            || !el["share-overlay"].hidden
             || !el["rules-overlay"].hidden
             || !el["difficulty-overlay"].hidden
             || !el["challenge-overlay"].hidden

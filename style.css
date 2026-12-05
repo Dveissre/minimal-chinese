@@ -1474,6 +1474,43 @@ body:not([data-phase="compose"]) .word-tile:not(.is-disabled) {
     gap: 8px;
 }
 
+.share-card {
+    max-width: 680px;
+}
+
+.share-preview-wrap {
+    border: 1px solid var(--border);
+    background: var(--bg);
+    max-height: 64vh;
+    overflow-y: auto;
+    display: flex;
+    justify-content: center;
+}
+
+.share-preview-img {
+    display: block;
+    width: 100%;
+    height: auto;
+}
+
+.share-feedback {
+    text-align: center;
+    color: var(--ink-faint);
+}
+
+.share-feedback.is-success {
+    color: var(--jade);
+}
+
+.share-feedback.is-error {
+    color: var(--vermilion);
+}
+
+.share-footer {
+    margin-top: 12px;
+    justify-content: center;
+}
+
 .rules-card {
     position: relative;
     width: min(100%, 480px);
@@ -1753,21 +1790,76 @@ body:not([data-phase="compose"]) .word-tile:not(.is-disabled) {
     }
 }
 
+@media (max-width: 760px) {
+    .summary-screen,
+    .summary-screen.is-compact {
+        width: 100%;
+        justify-content: flex-start;
+        padding: 12px 0 24px;
+    }
+
+    .summary-title,
+    .summary-screen.is-compact .summary-title {
+        font-size: 38px;
+    }
+
+    .summary-copy,
+    .summary-screen.is-compact .summary-copy {
+        font-size: 13px;
+    }
+
+    .summary-row,
+    .summary-screen.is-compact .summary-row {
+        grid-template-columns: 112px minmax(0, 1fr);
+        gap: 8px 12px;
+        padding: 10px 2px;
+    }
+
+    .summary-row-char,
+    .summary-screen.is-compact .summary-row-char {
+        font-size: 26px;
+    }
+
+    .summary-row-gloss,
+    .summary-screen.is-compact .summary-row-gloss {
+        font-size: 14px;
+    }
+
+    .summary-desc-tile,
+    .summary-screen.is-compact .summary-desc-tile {
+        width: 30px;
+        height: 30px;
+        font-size: 16px;
+    }
+
+    .summary-row-guesses,
+    .summary-screen.is-compact .summary-row-guesses {
+        grid-column: 1 / -1;
+        gap: 5px;
+    }
+
+    .summary-guess-pill,
+    .summary-screen.is-compact .summary-guess-pill {
+        height: 32px;
+        font-size: 16px;
+    }
+}
+
 @media (max-width: 560px) {
+    .run-progress.is-challenge {
+        gap: 3px;
+    }
+
+    .run-progress.is-challenge .progress-step {
+        font-size: 9px;
+        padding-top: 6px;
+    }
+
     .swap-base-grid {
         grid-template-columns: repeat(6, minmax(0, 1fr));
     }
 
     .lexicon-tiles {
         grid-template-columns: repeat(auto-fill, 34px);
-    }
-
-    .summary-row {
-        grid-template-columns: 108px minmax(0, 1fr);
-        gap: 8px 12px;
-    }
-
-    .summary-row-guesses {
-        grid-column: 1 / -1;
     }
 }
