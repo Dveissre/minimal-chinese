@@ -1,28 +1,52 @@
 import {
-    LEVEL_CATALOG,
     REWARD_CATALOG,
     RUN_CONFIG,
     WORD_CATEGORIES,
+    WORD_PACK_CATALOG,
     WORDS_BY_ID,
     createLevelSequence,
     createReplacementLevel,
     createWordPackOffers,
+    getLevelCount,
+    getTargetPool,
     getUnlockedPackWords,
     getWordPack
 } from "./words.js";
 
 export const SAVE_STORAGE_KEY = "minimal-chinese:run-state:v1";
+export const META_STORAGE_KEY = "minimal-chinese:meta:v1";
+
+export const CHALLENGE_POINT_BUDGET = 12;
+export const CHALLENGE_DEFAULT_ALLOCATION = Object.freeze({
+    healthPoints: 3,
+    skipPoints: 3,
+    bandwidthPoints: 6
+});
+export const CHALLENGE_SWAP_SYSTEM_COUNT = 2;
+export const CHALLENGE_SWAP_PLAYER_COUNT = 4;
+export const CHALLENGE_SETUP_PHASES = Object.freeze([
+    "challenge-allocate",
+    "challenge-swap-pick",
+    "challenge-swap-reveal"
+]);
 
 export const INITIAL_STATE = Object.freeze({
     screen: "start",
     phase: "compose",
     run: null,
     encounter: null,
+    challengeSetup: null,
     exchange: null,
     penalty: null,
     result: null,
     error: ""
 });
+
+export function getSwappableBaseWordIds() {
+    return WORD_CATEGORIES
+        .filter((category) => category.id !== "punctuation")
+        .flatMap((category) => category.words.map((word) => word.id));
+}
 
 export function createEncounter() {
     return {
@@ -31,22 +55,39 @@ export function createEncounter() {
     };
 }
 
-export function createRun(random = Math.random) {
-    const levels = createLevelSequence({ randomize: RUN_CONFIG.randomizeLevels, random });
+export function createRun(
+    random = Math.random,
+    {
+        mode = "normal",
+        startingHealth = RUN_CONFIG.startingHealth,
+        startingSkips = RUN_CONFIG.startingSkips,
+        startingBandwidth = RUN_CONFIG.startingBandwidth,
+        disabledWordIds = [],
+        ownedPackIds = []
+    } = {}
+) {
+    const runMode = mode === "challenge" ? "challenge" : "normal";
+    const levels = createLevelSequence({
+        randomize: RUN_CONFIG.randomizeLevels,
+        random,
+        mode: runMode
+    });
     return {
+        mode: runMode,
         levels,
         levelIndex: 0,
-        health: RUN_CONFIG.startingHealth,
-        skips: RUN_CONFIG.startingSkips,
-        bandwidth: RUN_CONFIG.startingBandwidth,
+        health: startingHealth,
+        skips: startingSkips,
+        bandwidth: startingBandwidth,
         cleared: 0,
         completedLevels: [],
         failedLevel: null,
+        justUnlockedChallenge: false,
         replaced: 0,
         attempts: 0,
         wordsTransmitted: 0,
         bonusRewardId: null,
-        ownedPackIds: [],
+        ownedPackIds: [...ownedPackIds],
         packAcquiredLevels: {},
         packPurchaseCounts: {
             health: 0,
@@ -59,12 +100,12 @@ export function createRun(random = Math.random) {
             "signal-precision": 0
         },
         constraints: {
-            disabledWordIds: [],
+            disabledWordIds: [...disabledWordIds],
             maxWordUses: null,
             maxGuessRank: 5
         },
         seenLevelIds: levels.map((level) => level.id),
-        progress: Array(RUN_CONFIG.levelCount).fill("pending")
+        progress: Array(levels.length).fill("pending")
     };
 }
 
@@ -154,15 +195,15 @@ export function canAffordWordPack(run, resource) {
     return run[resource] >= cost;
 }
 
-function replaceFuturePackConflicts(run, ownedPackIds, random = Math.random) {
+function replaceFuturePackConflicts(run, ownedPackIds, random = Math.random, startIndex = run.levelIndex + 1) {
     const forbiddenConcepts = getUnlockedPackWords(ownedPackIds).map((word) => word.text);
     const forbidden = new Set(forbiddenConcepts);
     const levels = [...run.levels];
     const seenLevelIds = [...run.seenLevelIds];
 
-    for (let index = run.levelIndex + 1; index < levels.length; index += 1) {
+    for (let index = startIndex; index < levels.length; index += 1) {
         if (!forbidden.has(levels[index].concept)) continue;
-        const replacement = createReplacementLevel(seenLevelIds, random, forbiddenConcepts);
+        const replacement = createReplacementLevel(seenLevelIds, random, forbiddenConcepts, run.mode);
         if (!replacement) continue;
         levels[index] = replacement;
         seenLevelIds.push(replacement.id);
@@ -210,6 +251,7 @@ function resetEncounter(state, run) {
         phase: "compose",
         run,
         encounter: createEncounter(),
+        challengeSetup: null,
         exchange: null,
         penalty: null,
         result: null,
@@ -217,13 +259,17 @@ function resetEncounter(state, run) {
     };
 }
 
-function finishRun(state, run) {
+function finishRun(state, run, { justUnlockedChallenge = false } = {}) {
     return {
         ...state,
         screen: "summary",
         phase: "complete",
-        run,
+        run: {
+            ...run,
+            justUnlockedChallenge: Boolean(justUnlockedChallenge)
+        },
         encounter: null,
+        challengeSetup: null,
         exchange: null,
         penalty: null,
         result: null,
@@ -302,13 +348,216 @@ export function gameReducer(state, action) {
             return {
                 screen: "game",
                 phase: "compose",
-                run: createRun(random),
+                run: createRun(random, {
+                    mode: action.mode || "normal",
+                    startingHealth: action.startingHealth,
+                    startingSkips: action.startingSkips,
+                    startingBandwidth: action.startingBandwidth,
+                    disabledWordIds: action.disabledWordIds,
+                    ownedPackIds: action.ownedPackIds
+                }),
                 encounter: createEncounter(),
+                challengeSetup: null,
                 exchange: null,
                 penalty: null,
                 result: null,
                 error: ""
             };
+
+        case "START_CHALLENGE_SETUP": {
+            const fromAbandon = Boolean(action.fromAbandon);
+            return {
+                ...state,
+                screen: fromAbandon ? "start" : state.screen,
+                phase: "challenge-allocate",
+                run: fromAbandon ? null : state.run,
+                encounter: fromAbandon ? null : state.encounter,
+                challengeSetup: {
+                    ...CHALLENGE_DEFAULT_ALLOCATION,
+                    systemWordIds: [],
+                    selectedWordIds: [],
+                    grantedPackId: null,
+                    previousPhase: fromAbandon ? "compose" : state.phase
+                },
+                exchange: null,
+                penalty: null,
+                result: null,
+                error: ""
+            };
+        }
+
+        case "ADJUST_CHALLENGE_POINTS": {
+            if (state.phase !== "challenge-allocate" || !state.challengeSetup) return state;
+            const { stat, delta } = action;
+            const mins = { healthPoints: 1, skipPoints: 0, bandwidthPoints: 1 };
+            if (!(stat in mins) || (delta !== 1 && delta !== -1)) return state;
+            const setup = state.challengeSetup;
+            const used = setup.healthPoints + setup.skipPoints + setup.bandwidthPoints;
+            if (delta > 0 && used >= CHALLENGE_POINT_BUDGET) return state;
+            const nextValue = setup[stat] + delta;
+            if (nextValue < mins[stat]) return state;
+            return {
+                ...state,
+                challengeSetup: {
+                    ...setup,
+                    [stat]: nextValue
+                },
+                error: ""
+            };
+        }
+
+        case "RESET_CHALLENGE_POINTS": {
+            if (state.phase !== "challenge-allocate" || !state.challengeSetup) return state;
+            return {
+                ...state,
+                challengeSetup: {
+                    ...state.challengeSetup,
+                    ...CHALLENGE_DEFAULT_ALLOCATION
+                },
+                error: ""
+            };
+        }
+
+        case "CONFIRM_CHALLENGE_ALLOCATION": {
+            if (state.phase !== "challenge-allocate" || !state.challengeSetup) return state;
+            const { healthPoints, skipPoints, bandwidthPoints } = state.challengeSetup;
+            if (
+                healthPoints < 1
+                || skipPoints < 0
+                || bandwidthPoints < 1
+                || healthPoints + skipPoints + bandwidthPoints !== CHALLENGE_POINT_BUDGET
+            ) {
+                return { ...state, error: `请将 ${CHALLENGE_POINT_BUDGET} 点全部分配完毕。` };
+            }
+            const swappable = getSwappableBaseWordIds();
+            const systemWordIds = shuffle(swappable, random).slice(0, CHALLENGE_SWAP_SYSTEM_COUNT);
+            const run = createRun(random, {
+                mode: "challenge",
+                startingHealth: healthPoints,
+                startingSkips: skipPoints,
+                startingBandwidth: bandwidthPoints * 10
+            });
+            return {
+                screen: "game",
+                phase: "challenge-swap-pick",
+                run,
+                encounter: createEncounter(),
+                challengeSetup: {
+                    healthPoints,
+                    skipPoints,
+                    bandwidthPoints,
+                    systemWordIds,
+                    selectedWordIds: [],
+                    grantedPackId: null
+                },
+                exchange: null,
+                penalty: null,
+                result: null,
+                error: ""
+            };
+        }
+
+        case "CANCEL_CHALLENGE_SETUP": {
+            if (state.phase !== "challenge-allocate") {
+                return state;
+            }
+            return {
+                ...state,
+                phase: state.challengeSetup?.previousPhase || "compose",
+                challengeSetup: null,
+                error: ""
+            };
+        }
+
+        case "SKIP_CHALLENGE_SWAP": {
+            if (state.phase !== "challenge-swap-pick" || !state.run) return state;
+            return {
+                ...state,
+                phase: "compose",
+                challengeSetup: null,
+                error: ""
+            };
+        }
+
+        case "TOGGLE_CHALLENGE_SWAP_WORD": {
+            if (state.phase !== "challenge-swap-pick" || !state.challengeSetup) return state;
+            const wordId = action.wordId;
+            const swappableSet = new Set(getSwappableBaseWordIds());
+            if (!swappableSet.has(wordId)) return state;
+            if (state.challengeSetup.systemWordIds.includes(wordId)) return state;
+            const selected = state.challengeSetup.selectedWordIds;
+            const exists = selected.includes(wordId);
+            if (exists) {
+                return {
+                    ...state,
+                    challengeSetup: {
+                        ...state.challengeSetup,
+                        selectedWordIds: selected.filter((id) => id !== wordId)
+                    },
+                    error: ""
+                };
+            }
+            if (selected.length >= CHALLENGE_SWAP_PLAYER_COUNT) {
+                return { ...state, error: `只需自选 ${CHALLENGE_SWAP_PLAYER_COUNT} 个基础字。` };
+            }
+            return {
+                ...state,
+                challengeSetup: {
+                    ...state.challengeSetup,
+                    selectedWordIds: [...selected, wordId]
+                },
+                error: ""
+            };
+        }
+
+        case "CONFIRM_CHALLENGE_SWAP": {
+            if (state.phase !== "challenge-swap-pick" || !state.challengeSetup || !state.run) return state;
+            const { systemWordIds, selectedWordIds } = state.challengeSetup;
+            if (
+                systemWordIds.length !== CHALLENGE_SWAP_SYSTEM_COUNT
+                || selectedWordIds.length !== CHALLENGE_SWAP_PLAYER_COUNT
+            ) {
+                return { ...state, error: `请再自选 ${CHALLENGE_SWAP_PLAYER_COUNT - selectedWordIds.length} 个基础字。` };
+            }
+            const pack = WORD_PACK_CATALOG[Math.floor(random() * WORD_PACK_CATALOG.length)];
+            if (!pack) return state;
+            const disabledWordIds = [...new Set([...systemWordIds, ...selectedWordIds])];
+            const ownedPackIds = [pack.id];
+            const updatedRun = replaceFuturePackConflicts(
+                {
+                    ...state.run,
+                    ownedPackIds,
+                    packAcquiredLevels: { [pack.id]: 0 },
+                    constraints: {
+                        ...state.run.constraints,
+                        disabledWordIds
+                    }
+                },
+                ownedPackIds,
+                random,
+                0
+            );
+            return {
+                ...state,
+                phase: "challenge-swap-reveal",
+                run: updatedRun,
+                challengeSetup: {
+                    ...state.challengeSetup,
+                    grantedPackId: pack.id
+                },
+                error: ""
+            };
+        }
+
+        case "ENTER_CHALLENGE_RUN": {
+            if (state.phase !== "challenge-swap-reveal" || !state.run) return state;
+            return {
+                ...state,
+                phase: "compose",
+                challengeSetup: null,
+                error: ""
+            };
+        }
 
         case "RETURN_START":
             return {
@@ -501,7 +750,28 @@ export function gameReducer(state, action) {
             if (state.phase !== "result") return state;
             if (state.result?.status === "success") {
                 if (state.run.levelIndex >= state.run.levels.length - 1) {
-                    return finishRun(state, state.run);
+                    const justUnlockedChallenge = state.run.mode === "normal"
+                        && action.wasChallengeUnlocked === false;
+                    return finishRun(state, state.run, { justUnlockedChallenge });
+                }
+                // Challenge mode Level 10 (index 9): show "进入终局" modal at the rest node
+                if (
+                    state.run.mode === "challenge"
+                    && state.run.levelIndex === RUN_CONFIG.levelCount - 1
+                ) {
+                    return {
+                        ...state,
+                        phase: "finale-intro",
+                        result: null,
+                        error: ""
+                    };
+                }
+                // Challenge mode Levels 11..14 (indices 10..13): advance directly without rest
+                if (
+                    state.run.mode === "challenge"
+                    && state.run.levelIndex >= RUN_CONFIG.levelCount
+                ) {
+                    return advanceLevel(state, state.run);
                 }
                 return openRewardStage(state, state.run, random);
             }
@@ -516,6 +786,10 @@ export function gameReducer(state, action) {
                 };
             }
             return { ...state, phase: "compose", result: null, error: "" };
+
+        case "ENTER_FINALE":
+            if (state.phase !== "finale-intro" || !state.run) return state;
+            return advanceLevel(state, state.run);
 
         case "CHOOSE_REWARD": {
             const reward = REWARD_CATALOG.find((item) => item.id === action.rewardId);
@@ -662,10 +936,10 @@ export function gameReducer(state, action) {
             if (state.phase !== "compose" || state.run.skips <= 0) return state;
             const excludedConcepts = getUnlockedPackWords(state.run.ownedPackIds).map((word) => word.text);
             let seenLevelIds = state.run.seenLevelIds;
-            let replacementLevel = createReplacementLevel(seenLevelIds, random, excludedConcepts);
+            let replacementLevel = createReplacementLevel(seenLevelIds, random, excludedConcepts, state.run.mode);
             if (!replacementLevel) {
                 seenLevelIds = state.run.levels.map((level) => level.id);
-                replacementLevel = createReplacementLevel(seenLevelIds, random, excludedConcepts);
+                replacementLevel = createReplacementLevel(seenLevelIds, random, excludedConcepts, state.run.mode);
             }
             if (!replacementLevel) return state;
 
@@ -686,18 +960,50 @@ export function gameReducer(state, action) {
     }
 }
 
+export function loadMetaState() {
+    try {
+        const raw = window.localStorage.getItem(META_STORAGE_KEY);
+        if (!raw) return { challengeUnlocked: false };
+        const parsed = JSON.parse(raw);
+        return {
+            challengeUnlocked: Boolean(parsed?.challengeUnlocked)
+        };
+    } catch {
+        return { challengeUnlocked: false };
+    }
+}
+
+export function saveMetaState(meta) {
+    try {
+        window.localStorage.setItem(
+            META_STORAGE_KEY,
+            JSON.stringify({ challengeUnlocked: Boolean(meta?.challengeUnlocked) })
+        );
+    } catch {
+        // Ignore storage errors
+    }
+}
+
 export function isResumableState(saved) {
     if (!saved || typeof saved !== "object") return false;
     if (saved.screen !== "game" || !saved.run) return false;
-    if (!Array.isArray(saved.run.levels) || saved.run.levels.length !== RUN_CONFIG.levelCount) return false;
-    const levelById = new Map(LEVEL_CATALOG.map((item) => [item.id, item]));
+    if (saved.phase === "challenge-allocate") return false;
+    const mode = saved.run.mode === "challenge" ? "challenge" : "normal";
+    const expectedCount = getLevelCount(mode);
+    if (!Array.isArray(saved.run.levels) || saved.run.levels.length !== expectedCount) return false;
+    const { catalog } = getTargetPool(mode);
+    const levelById = new Map(catalog.map((item) => [item.id, item]));
     return saved.run.levels.every((lvl) => lvl && levelById.has(lvl.id));
 }
 
 export function saveGameState(state) {
     try {
-        if (!state || state.screen !== "game" || !state.run) {
-            window.localStorage.removeItem(SAVE_STORAGE_KEY);
+        if (
+            !state
+            || state.screen !== "game"
+            || !state.run
+            || state.phase === "challenge-allocate"
+        ) {
             return;
         }
         const sanitized = {
@@ -717,7 +1023,9 @@ export function loadSavedGameState() {
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!isResumableState(parsed)) return null;
-        const levelById = new Map(LEVEL_CATALOG.map((item) => [item.id, item]));
+        const mode = parsed.run.mode === "challenge" ? "challenge" : "normal";
+        const { catalog } = getTargetPool(mode);
+        const levelById = new Map(catalog.map((item) => [item.id, item]));
         const hydratedLevels = parsed.run.levels.map((lvl) => ({ ...levelById.get(lvl.id) }));
         const safeDraft = Array.isArray(parsed.encounter?.draft)
             ? parsed.encounter.draft.filter((id) => WORDS_BY_ID.has(id))
@@ -727,6 +1035,7 @@ export function loadSavedGameState() {
             phase: parsed.phase === "evaluating" ? "compose" : parsed.phase,
             run: {
                 ...parsed.run,
+                mode,
                 levels: hydratedLevels
             },
             encounter: parsed.encounter

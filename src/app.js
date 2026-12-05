@@ -1,13 +1,19 @@
 import {
+    CHALLENGE_POINT_BUDGET,
+    CHALLENGE_SETUP_PHASES,
+    CHALLENGE_SWAP_PLAYER_COUNT,
     INITIAL_STATE,
     canAffordWordPack,
     clearSavedGameState,
     gameReducer,
     getBandwidthCost,
     getPenaltyPreview,
+    getSwappableBaseWordIds,
     getWordPackCost,
+    loadMetaState,
     loadSavedGameState,
-    saveGameState
+    saveGameState,
+    saveMetaState
 } from "./game-state.js";
 import {
     API_PRESETS,
@@ -28,11 +34,13 @@ import {
 } from "./words.js";
 
 let state = INITIAL_STATE;
+let metaState = loadMetaState();
 let apiConfig = loadApiConfig();
 let draggedDraftIndex = null;
 let renderedLexiconKey = null;
 
-const EVENT_PHASES = new Set(["reward", "word-pack-shop", "penalty", "word-loss"]);
+const EVENT_PHASES = new Set(["reward", "word-pack-shop", "penalty", "word-loss", "finale-intro"]);
+const CHALLENGE_SETUP_SET = new Set(CHALLENGE_SETUP_PHASES);
 const el = {};
 
 function cacheElements() {
@@ -81,6 +89,43 @@ function cacheElements() {
         "penalty-message",
         "word-loss-panel",
         "word-loss-options",
+        "finale-intro-panel",
+        "enter-finale-btn",
+        "difficulty-overlay",
+        "difficulty-modal-card",
+        "close-difficulty-btn",
+        "choose-normal-btn",
+        "choose-challenge-btn",
+        "challenge-lock-note",
+        "challenge-overlay",
+        "challenge-modal-card",
+        "cancel-challenge-setup-btn",
+        "challenge-allocate-panel",
+        "challenge-points-left",
+        "alloc-health-val",
+        "alloc-health-dec",
+        "alloc-health-inc",
+        "alloc-skips-val",
+        "alloc-skips-dec",
+        "alloc-skips-inc",
+        "alloc-bandwidth-val",
+        "alloc-bandwidth-dec",
+        "alloc-bandwidth-inc",
+        "challenge-allocate-message",
+        "reset-challenge-points-btn",
+        "confirm-challenge-points-btn",
+        "challenge-swap-pick-panel",
+        "swap-system-tiles",
+        "swap-player-tiles",
+        "swap-base-grid",
+        "challenge-swap-message",
+        "skip-challenge-swap-btn",
+        "confirm-challenge-swap-btn",
+        "challenge-swap-reveal-panel",
+        "swap-reveal-pack-name",
+        "swap-reveal-pack-tiles",
+        "swap-reveal-lost-tiles",
+        "enter-challenge-run-btn",
         "summary-screen",
         "summary-title",
         "summary-copy",
@@ -129,10 +174,21 @@ function draftText() {
 function dispatch(action, { persist = true } = {}) {
     const prevPhase = state.phase;
     state = gameReducer(state, action);
+
+    if (
+        state.screen === "summary"
+        && state.phase === "complete"
+        && state.run?.mode === "normal"
+        && !metaState.challengeUnlocked
+    ) {
+        metaState = { ...metaState, challengeUnlocked: true };
+        saveMetaState(metaState);
+    }
+
     if (persist) {
-        if (state.screen === "game") {
+        if (state.screen === "game" && state.phase !== "challenge-allocate") {
             saveGameState(state);
-        } else if (state.screen === "summary") {
+        } else if (state.screen === "summary" && !CHALLENGE_SETUP_SET.has(state.phase)) {
             clearSavedGameState();
         }
     }
@@ -141,15 +197,33 @@ function dispatch(action, { persist = true } = {}) {
         el["result-panel"].focus();
     } else if (!EVENT_PHASES.has(prevPhase) && EVENT_PHASES.has(state.phase)) {
         el["event-modal-card"].focus();
+    } else if (!CHALLENGE_SETUP_SET.has(prevPhase) && CHALLENGE_SETUP_SET.has(state.phase)) {
+        el["challenge-modal-card"].focus();
     }
 }
 
 function updateModalBodyClass() {
     const anyOpen = !el["result-overlay"].hidden
         || !el["event-overlay"].hidden
+        || !el["difficulty-overlay"].hidden
+        || !el["challenge-overlay"].hidden
         || !el["settings-overlay"].hidden
         || !el["rules-overlay"].hidden;
     document.body.classList.toggle("modal-open", anyOpen);
+}
+
+function openDifficultyModal() {
+    const unlocked = Boolean(metaState.challengeUnlocked);
+    el["choose-challenge-btn"].disabled = !unlocked;
+    el["challenge-lock-note"].hidden = unlocked;
+    el["difficulty-overlay"].hidden = false;
+    updateModalBodyClass();
+    el["difficulty-modal-card"].focus();
+}
+
+function closeDifficultyModal() {
+    el["difficulty-overlay"].hidden = true;
+    updateModalBodyClass();
 }
 
 function renderApiStatus() {
@@ -162,8 +236,16 @@ function renderApiStatus() {
 function renderStartScreen() {
     const saved = loadSavedGameState();
     if (saved) {
+        const isChallenge = saved.run?.mode === "challenge";
+        const isMidSwap = saved.phase === "challenge-swap-pick" || saved.phase === "challenge-swap-reveal";
         const levelNum = (saved.run?.levelIndex || 0) + 1;
-        el["resume-game-btn"].textContent = `继续对局（第 ${levelNum} / ${saved.run.levels.length} 关）`;
+        if (isMidSwap) {
+            el["resume-game-btn"].textContent = "继续对局（挑战 · 取舍）";
+        } else if (isChallenge) {
+            el["resume-game-btn"].textContent = `继续对局（挑战 · 第 ${levelNum} / ${saved.run.levels.length} 关）`;
+        } else {
+            el["resume-game-btn"].textContent = `继续对局（第 ${levelNum} / ${saved.run.levels.length} 关）`;
+        }
         el["resume-game-btn"].hidden = false;
         el["start-game-btn"].textContent = "开启新局";
         el["start-game-btn"].classList.remove("button-primary");
@@ -180,8 +262,11 @@ function renderRunHeader() {
     const run = state.run;
     if (!run) return;
     const levelNumber = run.levelIndex + 1;
+    const isChallenge = run.mode === "challenge";
+    const isFinale = isChallenge && run.levelIndex >= 10;
+    const modePrefix = isChallenge ? (isFinale ? "挑战 · 终局 · " : "挑战 · ") : "";
 
-    el["level-label"].textContent = `第 ${String(levelNumber).padStart(2, "0")} / ${run.levels.length} 关`;
+    el["level-label"].textContent = `${modePrefix}第 ${String(levelNumber).padStart(2, "0")} / ${run.levels.length} 关`;
     el["health-value"].textContent = String(run.health);
     el["health-value"].classList.toggle("is-low", run.health <= 1);
     el["skips-value"].textContent = String(run.skips);
@@ -189,10 +274,14 @@ function renderRunHeader() {
     el["bandwidth-value"].textContent = `${run.bandwidth} 字`;
     el["bandwidth-value"].classList.toggle("is-low", run.bandwidth <= 12);
 
+    el["run-progress"].classList.toggle("is-challenge", isChallenge);
     el["run-progress"].replaceChildren();
     run.progress.forEach((status, index) => {
         const li = document.createElement("li");
         li.className = `progress-step progress-${status}`;
+        if (isChallenge && index >= 10) {
+            li.classList.add("is-finale");
+        }
         if (index === run.levelIndex && status === "pending") {
             li.classList.add("progress-current");
         }
@@ -628,6 +717,7 @@ function renderEventOverlay() {
     el["word-pack-panel"].hidden = state.phase !== "word-pack-shop";
     el["penalty-panel"].hidden = state.phase !== "penalty";
     el["word-loss-panel"].hidden = state.phase !== "word-loss";
+    el["finale-intro-panel"].hidden = state.phase !== "finale-intro";
 
     renderRewardPanel();
     renderWordPackPanel();
@@ -651,9 +741,15 @@ function renderResultModal() {
     if (isSuccess) {
         el["result-detail"].textContent = "";
         el["result-detail"].hidden = true;
-        el["result-action-btn"].textContent = state.run.levelIndex >= state.run.levels.length - 1
-            ? "查看通关战绩"
-            : "进入过关休整";
+        if (state.run.levelIndex >= state.run.levels.length - 1) {
+            el["result-action-btn"].textContent = "查看通关战绩";
+        } else if (state.run.mode === "challenge" && state.run.levelIndex === 9) {
+            el["result-action-btn"].textContent = "继续";
+        } else if (state.run.mode === "challenge" && state.run.levelIndex >= 10) {
+            el["result-action-btn"].textContent = "下一关";
+        } else {
+            el["result-action-btn"].textContent = "进入过关休整";
+        }
     } else if (result.reason === "health") {
         el["result-detail"].hidden = false;
         el["result-detail"].textContent = `目标字「${level.concept}」未进入前 ${result.maxGuessRank} 猜，生命归零。`;
@@ -694,11 +790,125 @@ function renderResultModal() {
     });
 }
 
+function renderChallengeSetupOverlay() {
+    const show = CHALLENGE_SETUP_SET.has(state.phase) && Boolean(state.challengeSetup);
+    el["challenge-overlay"].hidden = !show;
+    if (!show) return;
+
+    const setup = state.challengeSetup;
+    const canCancel = state.phase === "challenge-allocate";
+    el["cancel-challenge-setup-btn"].hidden = !canCancel;
+
+    el["challenge-allocate-panel"].hidden = state.phase !== "challenge-allocate";
+    el["challenge-swap-pick-panel"].hidden = state.phase !== "challenge-swap-pick";
+    el["challenge-swap-reveal-panel"].hidden = state.phase !== "challenge-swap-reveal";
+
+    if (state.phase === "challenge-allocate") {
+        const used = setup.healthPoints + setup.skipPoints + setup.bandwidthPoints;
+        const left = CHALLENGE_POINT_BUDGET - used;
+        el["challenge-points-left"].textContent = String(left);
+        el["challenge-points-left"].classList.toggle("is-pending", left > 0);
+        el["alloc-health-val"].textContent = String(setup.healthPoints);
+        el["alloc-skips-val"].textContent = String(setup.skipPoints);
+        el["alloc-bandwidth-val"].textContent = `${setup.bandwidthPoints * 10} 字`;
+
+        el["alloc-health-dec"].disabled = setup.healthPoints <= 1;
+        el["alloc-health-inc"].disabled = left <= 0;
+        el["alloc-skips-dec"].disabled = setup.skipPoints <= 0;
+        el["alloc-skips-inc"].disabled = left <= 0;
+        el["alloc-bandwidth-dec"].disabled = setup.bandwidthPoints <= 1;
+        el["alloc-bandwidth-inc"].disabled = left <= 0;
+        el["confirm-challenge-points-btn"].disabled = left !== 0;
+        el["challenge-allocate-message"].textContent = state.error || "";
+    } else if (state.phase === "challenge-swap-pick") {
+        const systemSet = new Set(setup.systemWordIds);
+        const selectedSet = new Set(setup.selectedWordIds);
+
+        el["swap-system-tiles"].replaceChildren();
+        setup.systemWordIds.forEach((wordId) => {
+            const tile = document.createElement("span");
+            tile.className = "preview-tile is-system-locked";
+            tile.textContent = WORDS_BY_ID.get(wordId)?.text || "?";
+            el["swap-system-tiles"].appendChild(tile);
+        });
+
+        el["swap-player-tiles"].replaceChildren();
+        for (let i = 0; i < CHALLENGE_SWAP_PLAYER_COUNT; i += 1) {
+            const pickedId = setup.selectedWordIds[i];
+            if (pickedId) {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "preview-tile is-player-picked";
+                btn.textContent = WORDS_BY_ID.get(pickedId)?.text || "?";
+                btn.title = "点击取消选择";
+                btn.addEventListener("click", () => {
+                    dispatch({ type: "TOGGLE_CHALLENGE_SWAP_WORD", wordId: pickedId });
+                });
+                el["swap-player-tiles"].appendChild(btn);
+            } else {
+                const slot = document.createElement("span");
+                slot.className = "preview-tile is-empty-slot";
+                slot.textContent = "·";
+                el["swap-player-tiles"].appendChild(slot);
+            }
+        }
+
+        el["confirm-challenge-swap-btn"].disabled = setup.selectedWordIds.length !== CHALLENGE_SWAP_PLAYER_COUNT;
+        el["challenge-swap-message"].textContent = state.error || "";
+
+        const reachedCap = setup.selectedWordIds.length >= CHALLENGE_SWAP_PLAYER_COUNT;
+        el["swap-base-grid"].replaceChildren();
+        getSwappableBaseWordIds().forEach((wordId) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "swap-tile";
+            btn.textContent = WORDS_BY_ID.get(wordId)?.text || "?";
+            if (systemSet.has(wordId)) {
+                btn.classList.add("is-system-locked");
+                btn.disabled = true;
+            } else if (selectedSet.has(wordId)) {
+                btn.classList.add("is-player-selected");
+                btn.addEventListener("click", () => {
+                    dispatch({ type: "TOGGLE_CHALLENGE_SWAP_WORD", wordId });
+                });
+            } else {
+                btn.disabled = reachedCap;
+                btn.addEventListener("click", () => {
+                    dispatch({ type: "TOGGLE_CHALLENGE_SWAP_WORD", wordId });
+                });
+            }
+            el["swap-base-grid"].appendChild(btn);
+        });
+    } else if (state.phase === "challenge-swap-reveal") {
+        const pack = getWordPack(setup.grantedPackId);
+        el["swap-reveal-pack-name"].textContent = pack?.name || "";
+        el["swap-reveal-pack-tiles"].replaceChildren();
+        (pack?.words || []).forEach((word) => {
+            const tile = document.createElement("span");
+            tile.className = "preview-tile";
+            tile.textContent = word.text;
+            el["swap-reveal-pack-tiles"].appendChild(tile);
+        });
+
+        const lostIds = [...setup.systemWordIds, ...setup.selectedWordIds];
+        el["swap-reveal-lost-tiles"].replaceChildren();
+        lostIds.forEach((wordId) => {
+            const tile = document.createElement("span");
+            tile.className = "preview-tile is-lost";
+            tile.textContent = WORDS_BY_ID.get(wordId)?.text || "?";
+            el["swap-reveal-lost-tiles"].appendChild(tile);
+        });
+    }
+}
+
 function renderSummaryScreen() {
     const run = state.run;
     if (!run || state.screen !== "summary") return;
 
-    const isVictory = state.phase === "complete";
+    const effectivePhase = CHALLENGE_SETUP_SET.has(state.phase)
+        ? state.challengeSetup?.previousPhase
+        : state.phase;
+    const isVictory = effectivePhase === "complete";
     el["summary-title"].textContent = isVictory ? "通关" : "失败";
     el["summary-title"].classList.toggle("is-failure", !isVictory);
     const metaParts = [
@@ -708,7 +918,17 @@ function renderSummaryScreen() {
         `字包 ${run.ownedPackIds.length}`,
         `余 ${run.bandwidth} 字`
     ];
-    el["summary-copy"].textContent = metaParts.join(" · ");
+    if (run.mode === "challenge") {
+        metaParts.unshift("挑战");
+    }
+    el["summary-copy"].replaceChildren(document.createTextNode(metaParts.join(" · ")));
+    if (isVictory && run.justUnlockedChallenge) {
+        el["summary-copy"].appendChild(document.createTextNode(" · "));
+        const unlockSpan = document.createElement("span");
+        unlockSpan.className = "summary-unlock-note";
+        unlockSpan.textContent = "已解锁挑战模式";
+        el["summary-copy"].appendChild(unlockSpan);
+    }
 
     const rows = [...run.completedLevels];
     if (!isVictory) {
@@ -730,6 +950,8 @@ function renderSummaryScreen() {
             }
         }
     }
+
+    el["summary-screen"].classList.toggle("is-compact", rows.length > 10);
 
     el["summary-rows"].replaceChildren();
     if (rows.length === 0) {
@@ -792,23 +1014,30 @@ function render() {
     document.body.dataset.screen = state.screen;
     document.body.dataset.phase = state.phase;
 
-    el["start-screen"].hidden = state.screen !== "start";
-    el["game-screen"].hidden = state.screen !== "game";
+    const inChallengeSetup = CHALLENGE_SETUP_SET.has(state.phase);
+    const showGameUi = state.screen === "game" && !inChallengeSetup;
+    const showStartUi = state.screen === "start" || (state.screen === "game" && inChallengeSetup);
+
+    el["start-screen"].hidden = !showStartUi;
+    el["game-screen"].hidden = !showGameUi;
     el["summary-screen"].hidden = state.screen !== "summary";
 
     renderApiStatus();
 
-    if (state.screen === "start") {
+    if (showStartUi) {
         renderStartScreen();
-    } else if (state.screen === "game") {
+    }
+    if (showGameUi) {
         renderRunHeader();
         renderTargetAndConstraints();
         renderComposer();
         updateLexiconStates();
-    } else if (state.screen === "summary") {
+    }
+    if (state.screen === "summary") {
         renderSummaryScreen();
     }
 
+    renderChallengeSetupOverlay();
     renderEventOverlay();
     renderResultModal();
     updateModalBodyClass();
@@ -826,7 +1055,7 @@ async function handleSubmit() {
 
     dispatch({ type: "SUBMIT_STARTED" });
     try {
-        const guesses = await requestGuesses(description, apiConfig);
+        const guesses = await requestGuesses(description, apiConfig, { mode: state.run?.mode || "normal" });
         dispatch({ type: "EVALUATION_RECEIVED", guesses });
     } catch (error) {
         dispatch({ type: "SUBMIT_FAILED", message: error?.message || "AI 猜词失败，请重试。" });
@@ -919,16 +1148,75 @@ function bindEvents() {
     });
 
     el["start-game-btn"].addEventListener("click", () => {
+        openDifficultyModal();
+    });
+
+    el["close-difficulty-btn"].addEventListener("click", closeDifficultyModal);
+    el["difficulty-overlay"].addEventListener("click", (event) => {
+        if (event.target === el["difficulty-overlay"]) closeDifficultyModal();
+    });
+
+    el["choose-normal-btn"].addEventListener("click", () => {
+        closeDifficultyModal();
         renderedLexiconKey = null;
         clearSavedGameState();
-        dispatch({ type: "START_RUN" });
+        dispatch({ type: "START_RUN", mode: "normal" });
+    });
+
+    el["choose-challenge-btn"].addEventListener("click", () => {
+        if (!metaState.challengeUnlocked) return;
+        closeDifficultyModal();
+        dispatch({ type: "START_CHALLENGE_SETUP", fromAbandon: false }, { persist: false });
+    });
+
+    el["cancel-challenge-setup-btn"].addEventListener("click", () => {
+        dispatch({ type: "CANCEL_CHALLENGE_SETUP" }, { persist: false });
+    });
+    el["challenge-overlay"].addEventListener("click", (event) => {
+        if (event.target === el["challenge-overlay"] && state.phase === "challenge-allocate") {
+            dispatch({ type: "CANCEL_CHALLENGE_SETUP" }, { persist: false });
+        }
+    });
+
+    el["alloc-health-dec"].addEventListener("click", () => dispatch({ type: "ADJUST_CHALLENGE_POINTS", stat: "healthPoints", delta: -1 }, { persist: false }));
+    el["alloc-health-inc"].addEventListener("click", () => dispatch({ type: "ADJUST_CHALLENGE_POINTS", stat: "healthPoints", delta: 1 }, { persist: false }));
+    el["alloc-skips-dec"].addEventListener("click", () => dispatch({ type: "ADJUST_CHALLENGE_POINTS", stat: "skipPoints", delta: -1 }, { persist: false }));
+    el["alloc-skips-inc"].addEventListener("click", () => dispatch({ type: "ADJUST_CHALLENGE_POINTS", stat: "skipPoints", delta: 1 }, { persist: false }));
+    el["alloc-bandwidth-dec"].addEventListener("click", () => dispatch({ type: "ADJUST_CHALLENGE_POINTS", stat: "bandwidthPoints", delta: -1 }, { persist: false }));
+    el["alloc-bandwidth-inc"].addEventListener("click", () => dispatch({ type: "ADJUST_CHALLENGE_POINTS", stat: "bandwidthPoints", delta: 1 }, { persist: false }));
+    el["reset-challenge-points-btn"].addEventListener("click", () => dispatch({ type: "RESET_CHALLENGE_POINTS" }, { persist: false }));
+    el["confirm-challenge-points-btn"].addEventListener("click", () => {
+        renderedLexiconKey = null;
+        clearSavedGameState();
+        dispatch({ type: "CONFIRM_CHALLENGE_ALLOCATION" });
+    });
+
+    el["skip-challenge-swap-btn"].addEventListener("click", () => {
+        renderedLexiconKey = null;
+        dispatch({ type: "SKIP_CHALLENGE_SWAP" });
+    });
+    el["confirm-challenge-swap-btn"].addEventListener("click", () => {
+        renderedLexiconKey = null;
+        dispatch({ type: "CONFIRM_CHALLENGE_SWAP" });
+    });
+    el["enter-challenge-run-btn"].addEventListener("click", () => {
+        renderedLexiconKey = null;
+        dispatch({ type: "ENTER_CHALLENGE_RUN" });
+    });
+    el["enter-finale-btn"].addEventListener("click", () => {
+        dispatch({ type: "ENTER_FINALE" });
     });
 
     el["abandon-run-btn"].addEventListener("click", () => {
         if (window.confirm("确定放弃当前进度并开启全新一局吗？")) {
+            const currentMode = state.run?.mode || "normal";
             renderedLexiconKey = null;
             clearSavedGameState();
-            dispatch({ type: "START_RUN" });
+            if (currentMode === "challenge") {
+                dispatch({ type: "START_CHALLENGE_SETUP", fromAbandon: true }, { persist: false });
+            } else {
+                dispatch({ type: "START_RUN", mode: "normal" });
+            }
         }
     });
 
@@ -936,12 +1224,15 @@ function bindEvents() {
     el["skip-btn"].addEventListener("click", () => dispatch({ type: "REROLL_CONCEPT" }));
     el["submit-btn"].addEventListener("click", handleSubmit);
     el["leave-word-pack-btn"].addEventListener("click", () => dispatch({ type: "LEAVE_WORD_PACK_SHOP" }));
-    el["result-action-btn"].addEventListener("click", () => dispatch({ type: "CONTINUE_RESULT" }));
+    el["result-action-btn"].addEventListener("click", () => {
+        dispatch({
+            type: "CONTINUE_RESULT",
+            wasChallengeUnlocked: metaState.challengeUnlocked
+        });
+    });
 
     el["restart-game-btn"].addEventListener("click", () => {
-        renderedLexiconKey = null;
-        clearSavedGameState();
-        dispatch({ type: "START_RUN" });
+        openDifficultyModal();
     });
     el["summary-home-btn"].addEventListener("click", () => {
         dispatch({ type: "RETURN_START" }, { persist: false });
@@ -1024,6 +1315,10 @@ function bindEvents() {
         if (event.key === "Escape") {
             if (!el["settings-overlay"].hidden) closeSettingsModal();
             if (!el["rules-overlay"].hidden) closeRules();
+            if (!el["difficulty-overlay"].hidden) closeDifficultyModal();
+            if (!el["challenge-overlay"].hidden && state.phase === "challenge-allocate") {
+                dispatch({ type: "CANCEL_CHALLENGE_SETUP" }, { persist: false });
+            }
             return;
         }
         const tag = event.target?.tagName;
@@ -1031,6 +1326,8 @@ function bindEvents() {
         if (
             !el["settings-overlay"].hidden
             || !el["rules-overlay"].hidden
+            || !el["difficulty-overlay"].hidden
+            || !el["challenge-overlay"].hidden
             || !el["result-overlay"].hidden
             || !el["event-overlay"].hidden
         ) {

@@ -1,5 +1,5 @@
 import { DEFAULT_PROXY_MODEL, DEFAULT_PROXY_URL } from "./config.js";
-import { PROMPT_TARGET_POOL_TEXT, TARGET_POOL_SET } from "./words.js";
+import { getTargetPool } from "./words.js";
 
 export const API_CONFIG_STORAGE_KEY = "minimal-chinese:api-config:v1";
 export const HAS_BUILTIN_PROXY = Boolean(DEFAULT_PROXY_URL.trim());
@@ -155,41 +155,46 @@ export function isApiConfigured(config) {
     return Boolean(config?.endpoint && config?.model && config?.apiKey);
 }
 
-const TARGET_POOL_CHARS = Array.from(PROMPT_TARGET_POOL_TEXT.replace(/\s+/g, ""));
-
-const SYSTEM_PROMPT = [
-    "你是中文猜字AI。根据简短单字描述，凭直觉快速从下方候选字池选出最可能的6到8个不同单字，按把握从高到低排序。",
-    "要求：以语义为主（兼顾明显拆字/词组联想）；简短思考，切勿逐字遍历字池；所选字须全在字池内且不含描述中已出现的字；仅输出JSON：{\"guesses\":[\"字1\",\"字2\",...]}",
-    "字池：",
-    PROMPT_TARGET_POOL_TEXT
-].join("\n");
-
-const GUESS_RESPONSE_FORMAT = Object.freeze({
-    type: "json_schema",
-    json_schema: {
-        name: "chinese_char_guesses",
-        schema: {
-            type: "object",
-            properties: {
-                guesses: {
-                    type: "array",
-                    items: {
-                        type: "string",
-                        enum: TARGET_POOL_CHARS
-                    },
-                    minItems: 5,
-                    maxItems: 8
-                }
-            },
-            required: ["guesses"],
-            additionalProperties: false
-        }
-    }
-});
-
-export function buildGuessMessages(description) {
+function buildSystemPrompt(mode = "normal") {
+    const { promptText } = getTargetPool(mode);
     return [
-        { role: "system", content: SYSTEM_PROMPT },
+        "你是中文猜字AI。根据简短单字描述，凭直觉快速从下方候选字池选出最可能的6到8个不同单字，按把握从高到低排序。",
+        "要求：仅依据语义联想（禁止拆字或字形拆分联想）；简短思考，切勿逐字遍历字池；所选字须全在字池内且不含描述中已出现的字；仅输出JSON：{\"guesses\":[\"字1\",\"字2\",...]}",
+        "字池：",
+        promptText
+    ].join("\n");
+}
+
+function buildGuessResponseFormat(mode = "normal") {
+    const { promptText } = getTargetPool(mode);
+    const poolChars = Array.from(promptText.replace(/\s+/g, ""));
+    return {
+        type: "json_schema",
+        json_schema: {
+            name: "chinese_char_guesses",
+            schema: {
+                type: "object",
+                properties: {
+                    guesses: {
+                        type: "array",
+                        items: {
+                            type: "string",
+                            enum: poolChars
+                        },
+                        minItems: 5,
+                        maxItems: 8
+                    }
+                },
+                required: ["guesses"],
+                additionalProperties: false
+            }
+        }
+    };
+}
+
+export function buildGuessMessages(description, { mode = "normal" } = {}) {
+    return [
+        { role: "system", content: buildSystemPrompt(mode) },
         { role: "user", content: `描述：${description}` }
     ];
 }
@@ -197,7 +202,7 @@ export function buildGuessMessages(description) {
 export function buildRequestPayload(
     config,
     messages,
-    { reasoningModeOverride = null, includeReasoningOptions = true, useResponseSchema = false } = {}
+    { reasoningModeOverride = null, includeReasoningOptions = true, useResponseSchema = false, mode = "normal" } = {}
 ) {
     const body = {
         model: config.model,
@@ -209,22 +214,22 @@ export function buildRequestPayload(
     const isSiliconFlow = /siliconflow\.(cn|com)/i.test(config.endpoint || "");
 
     if (useResponseSchema && isSiliconFlow) {
-        body.response_format = GUESS_RESPONSE_FORMAT;
+        body.response_format = buildGuessResponseFormat(mode);
     }
 
     if (!includeReasoningOptions) {
         return body;
     }
 
-    const mode = reasoningModeOverride || config.reasoningMode || "low";
+    const reasoningMode = reasoningModeOverride || config.reasoningMode || "low";
 
-    if (mode === "off") {
+    if (reasoningMode === "off") {
         if (isDeepSeek) {
             body.thinking = { type: "disabled" };
         } else if (isSiliconFlow) {
             body.enable_thinking = false;
         }
-    } else if (mode === "low") {
+    } else if (reasoningMode === "low") {
         if (isSiliconFlow) {
             body.enable_thinking = true;
             body.thinking_budget = 256;
@@ -249,7 +254,8 @@ function isSingleCjkChar(value) {
     return /^[\u3400-\u9fff]$/.test(value);
 }
 
-export function parseGuessResponse(rawText, description = "") {
+export function parseGuessResponse(rawText, description = "", { mode = "normal" } = {}) {
+    const { poolSet } = getTargetPool(mode);
     const cleaned = stripThinkingAndFences(rawText);
     const forbidden = new Set(Array.from(String(description || "")));
     let rawList = null;
@@ -281,7 +287,7 @@ export function parseGuessResponse(rawText, description = "") {
         const trimmed = String(token ?? "").trim();
         if (!isSingleCjkChar(trimmed)) return;
         if (seen.has(trimmed) || forbidden.has(trimmed)) return;
-        if (!TARGET_POOL_SET.has(trimmed)) return;
+        if (!poolSet.has(trimmed)) return;
         seen.add(trimmed);
         picked.push(trimmed);
     };
@@ -354,7 +360,7 @@ async function sendRawRequest(config, body, timeoutMs) {
 async function postChatCompletion(
     config,
     messages,
-    { timeoutMs = 90000, reasoningModeOverride = null, useResponseSchema = false } = {}
+    { timeoutMs = 90000, reasoningModeOverride = null, useResponseSchema = false, mode = "normal" } = {}
 ) {
     if (!isApiConfigured(config)) {
         throw new Error("请先在右上角「AI 设置」中配置 API Key 与模型。");
@@ -363,7 +369,8 @@ async function postChatCompletion(
     let body = buildRequestPayload(config, messages, {
         reasoningModeOverride,
         includeReasoningOptions: true,
-        useResponseSchema
+        useResponseSchema,
+        mode
     });
     let { response, data } = await sendRawRequest(config, body, timeoutMs);
 
@@ -372,7 +379,8 @@ async function postChatCompletion(
         body = buildRequestPayload(config, messages, {
             reasoningModeOverride,
             includeReasoningOptions: true,
-            useResponseSchema: false
+            useResponseSchema: false,
+            mode
         });
         ({ response, data } = await sendRawRequest(config, body, timeoutMs));
     }
@@ -472,22 +480,27 @@ async function postProxyRequest(config, payload, timeoutMs = 90000) {
     }
 }
 
-export async function requestGuesses(description, config) {
+export async function requestGuesses(description, config, { mode = "normal" } = {}) {
     if (isBuiltinProxy(config)) {
         const content = await postProxyRequest(
             config,
             {
                 action: "guess",
                 description,
-                reasoningMode: config.reasoningMode || "low"
+                reasoningMode: config.reasoningMode || "low",
+                mode
             },
             90000
         );
-        return parseGuessResponse(content, description);
+        return parseGuessResponse(content, description, { mode });
     }
-    const messages = buildGuessMessages(description);
-    const content = await postChatCompletion(config, messages, { timeoutMs: 90000, useResponseSchema: true });
-    return parseGuessResponse(content, description);
+    const messages = buildGuessMessages(description, { mode });
+    const content = await postChatCompletion(config, messages, {
+        timeoutMs: 90000,
+        useResponseSchema: true,
+        mode
+    });
+    return parseGuessResponse(content, description, { mode });
 }
 
 export async function testApiConnection(config) {

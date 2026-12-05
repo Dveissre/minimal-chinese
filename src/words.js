@@ -9,7 +9,7 @@ export const WORD_CATEGORIES = Object.freeze([
     {
         id: "identity",
         name: "指示与同一",
-        words: ["这", "那", "同", "另"]
+        words: ["此", "彼", "同", "另"]
     },
     {
         id: "quantity",
@@ -49,7 +49,7 @@ export const WORD_CATEGORIES = Object.freeze([
     {
         id: "space",
         name: "空间",
-        words: ["处", "上", "下", "里", "远", "近", "旁"]
+        words: ["处", "上", "下", "内", "远", "近", "旁"]
     },
     {
         id: "logic",
@@ -81,28 +81,28 @@ export const WORD_PACK_CATALOG = Object.freeze([
     createWordPack("wuxing", "五行", ["金", "木", "水", "火", "土"]),
     createWordPack("tiandi", "天地", ["天", "地", "日", "月", "风", "光"]),
     createWordPack("hanshu", "寒暑", ["冷", "热", "干", "湿"]),
-    createWordPack("caizhi", "材质", ["石", "铁", "纸", "布", "皮", "丝"]),
-    createWordPack("wutai", "物态", ["固", "液", "气"]),
+    createWordPack("caizhi", "材质", ["石", "铁", "纸", "布", "丝", "毛"]),
+    createWordPack("wutai", "物态", ["固", "液", "气", "相"]),
     createWordPack("shuimo", "水墨", ["黑", "白", "灰"]),
-    createWordPack("hongcai", "虹彩", ["红", "橙", "黄", "绿", "蓝", "紫"]),
+    createWordPack("hongcai", "虹彩", ["红", "绿", "蓝", "品", "黄", "青"]),
     createWordPack("wuwei", "五味", ["酸", "甜", "苦", "辣", "咸"]),
     createWordPack("shengse", "声色", ["声", "色", "味", "形", "香"]),
     createWordPack("qiguan", "器官", ["眼", "耳", "鼻", "口", "肢", "肤"]),
     createWordPack("zhouye", "昼夜", ["年", "早", "晚", "昼", "夜"]),
     createWordPack("xingdu", "形度", ["方", "圆", "长", "短", "高", "低"]),
-    createWordPack("chugan", "触感", ["硬", "软", "滑", "粗", "尖", "钝"]),
+    createWordPack("chugan", "触感", ["硬", "软", "滑", "糙", "锐", "钝"]),
     createWordPack("wuxing-prop", "物性", ["轻", "重", "快", "慢", "明", "暗"]),
     createWordPack("jishu", "奇数", ["三", "五", "七", "九", "半"]),
     createWordPack("oushu", "偶数", ["零", "四", "六", "八", "十"]),
     createWordPack("suanshu", "算术", ["加", "减", "乘", "除", "等"]),
     createWordPack("qiju", "起居", ["吃", "穿", "住", "行", "睡"]),
-    createWordPack("shili", "施力", ["推", "拉", "切", "打", "抓", "扔"]),
-    createWordPack("xingdong", "行动", ["跑", "跳", "飞", "游", "爬"]),
+    createWordPack("shili", "施力", ["推", "拉", "切", "打", "拿", "指"]),
+    createWordPack("xingdong", "行动", ["走", "奔", "跳", "飞", "游", "爬"]),
     createWordPack("wanglai", "往来", ["来", "去", "进", "出", "开", "关"]),
-    createWordPack("xinxu", "心绪", ["喜", "怒", "哀", "乐", "爱", "恨"]),
+    createWordPack("xinxu", "心绪", ["喜", "怒", "哀", "爱", "恨"]),
     createWordPack("xiangqi", "象棋", ["将", "士", "象", "车", "马", "炮", "卒"]),
     createWordPack("xuci", "虚词", ["之", "与", "从", "向", "被", "无"]),
-    createWordPack("wenyan", "文言", ["以", "所", "者", "也", "而"]),
+    createWordPack("wenyan", "文言", ["以", "所", "者", "也", "而", "为"]),
     createWordPack("quyu", "取予", ["授", "受", "得", "失"])
 ]);
 
@@ -111,8 +111,8 @@ export const WORDS_BY_ID = new Map([
     ...WORD_PACK_CATALOG.flatMap((pack) => pack.words.map((word) => [word.id, word]))
 ]);
 
-const TARGET_PAIRS = [
-    // 存在、变化、度与物理态 (43)
+const NORMAL_TARGET_PAIRS = [
+    // 存在、变化、度与物理态 (56)
     ["伪", "fake"], ["空", "empty"], ["满", "full"], ["缺", "lack"],
     ["停", "stop"], ["静", "quiet"], ["噪", "noise"], ["聚", "gather"],
     ["散", "scatter"], ["碎", "shatter"], ["增", "increase"], ["缩", "shrink"],
@@ -123,18 +123,22 @@ const TARGET_PAIRS = [
     ["旋", "spin"], ["燃", "burn"], ["熄", "extinguish"], ["纯", "pure"],
     ["杂", "mixed"], ["脆", "fragile"], ["腐", "rot"], ["枯", "wither"],
     ["稳", "stable"], ["险", "danger"], ["乱", "chaos"], ["透", "transparent"],
-    ["融", "melt"], ["凝", "solidify"], ["臭", "stink"],
+    ["融", "melt"], ["凝", "solidify"], ["臭", "stink"], ["最", "most"],
+    ["何", "what"], ["各", "every"], ["球", "sphere"], ["翻", "flip"],
+    ["夹", "clamp"], ["迁", "migrate"], ["传", "spread"], ["耗", "consume"],
+    ["续", "continue"], ["复", "repeat"], ["隔", "separate"], ["牵", "involve"],
 
-    // 体态、感知与生理 (28)
+    // 体态、感知与生理 (29)
     ["老", "elderly"], ["童", "child"], ["盲", "blind"], ["聋", "deaf"],
-    ["哑", "mute"], ["秃", "bald"], ["痛", "pain"], ["病", "illness"],
-    ["伤", "wound"], ["痒", "itch"], ["疤", "scar"], ["醒", "awake"],
+    ["哑", "mute"], ["痛", "pain"], ["病", "illness"], ["伤", "wound"],
+    ["痒", "itch"], ["疤", "scar"], ["醒", "awake"], ["眠", "sleep"],
     ["饥", "hunger"], ["饱", "satiated"], ["醉", "drunk"], ["疯", "mad"],
     ["梦", "dream"], ["影", "shadow"], ["药", "medicine"], ["毒", "poison"],
     ["血", "blood"], ["泪", "tear"], ["汗", "sweat"], ["骨", "bone"],
     ["牙", "tooth"], ["心", "heart"], ["脑", "brain"], ["孕", "pregnant"],
+    ["麻", "numb"],
 
-    // 心智、情志与言语 (40)
+    // 心智、情志与言语 (47)
     ["问", "ask"], ["答", "answer"], ["忘", "forget"], ["忆", "remember"],
     ["学", "learn"], ["教", "teach"], ["猜", "guess"], ["疑", "doubt"],
     ["误", "mistake"], ["惧", "fear"], ["笑", "laugh"], ["哭", "cry"],
@@ -145,21 +149,25 @@ const TARGET_PAIRS = [
     ["祝", "bless"], ["谢", "thank"], ["歉", "apology"], ["赞", "praise"],
     ["辱", "insult"], ["劝", "persuade"], ["辩", "debate"], ["译", "translate"],
     ["悖", "paradox"], ["吻", "kiss"], ["仿", "imitate"], ["替", "replace"],
+    ["悼", "mourn"], ["词", "word"], ["语", "language"], ["读", "read"],
+    ["诠", "explain"], ["谋", "scheme"], ["专", "specialize"],
 
-    // 人伦、角色与行为 (42)
+    // 人伦、角色与行为 (51)
     ["孤", "lonely"], ["群", "crowd"], ["友", "friend"], ["敌", "enemy"],
     ["祖", "ancestor"], ["嗣", "heir"], ["王", "king"], ["臣", "minister"],
     ["师", "teacher"], ["徒", "apprentice"], ["医", "doctor"], ["匠", "craftsman"],
     ["农", "farmer"], ["商", "merchant"], ["猎", "hunt"], ["僧", "monk"],
     ["巫", "witch"], ["谍", "spy"], ["囚", "prisoner"], ["丐", "beggar"],
     ["媒", "matchmaker"], ["助", "help"], ["救", "rescue"], ["杀", "kill"],
-    ["藏", "hide"], ["寻", "search"], ["丢", "lose"], ["窃", "steal"],
+    ["藏", "hide"], ["寻", "search"], ["弃", "abandon"], ["窃", "steal"],
     ["夺", "seize"], ["骗", "deceive"], ["赠", "gift"], ["逃", "escape"],
     ["逐", "chase"], ["酿", "brew"], ["织", "weave"], ["铸", "forge"],
-    ["耕", "plow"], ["补", "mend"], ["贫", "poor"], ["富", "rich"],
-    ["忙", "busy"], ["闲", "idle"],
+    ["补", "mend"], ["贫", "poor"], ["富", "rich"], ["忙", "busy"],
+    ["闲", "idle"], ["烹", "cook"], ["驶", "drive"], ["演", "perform"],
+    ["待", "wait"], ["拒", "refuse"], ["家", "family"], ["邻", "neighbor"],
+    ["客", "guest"], ["主", "host"], ["令", "command"],
 
-    // 制度、交易、文化与玄理 (46)
+    // 制度、交易、文化与玄理 (55)
     ["神", "god"], ["鬼", "ghost"], ["坟", "grave"], ["塔", "tower"],
     ["狱", "prison"], ["婚", "wedding"], ["葬", "funeral"], ["战", "war"],
     ["胜", "victory"], ["败", "defeat"], ["罪", "crime"], ["罚", "punish"],
@@ -168,28 +176,28 @@ const TARGET_PAIRS = [
     ["币", "currency"], ["价", "price"], ["雇", "hire"], ["租", "rent"],
     ["贿", "bribe"], ["赎", "ransom"], ["捐", "donate"], ["赔", "compensate"],
     ["权", "power"], ["律", "law"], ["祭", "ritual"], ["宴", "banquet"],
-    ["誉", "reputation"], ["幸", "luck"], ["厄", "misfortune"], ["界", "boundary"],
-    ["痕", "trace"], ["源", "origin"], ["卜", "divination"], ["诗", "poem"],
-    ["歌", "song"], ["书", "book"], ["画", "painting"], ["琴", "qin"],
-    ["棋", "chess"], ["函", "letter"], ["率", "ratio"], ["季", "season"],
-    ["历", "calendar"], ["龄", "age"], ["军", "army"],
+    ["名", "name"], ["幸", "luck"], ["厄", "misfortune"], ["界", "boundary"],
+    ["痕", "trace"], ["源", "origin"], ["卜", "divination"], ["歌", "song"],
+    ["书", "book"], ["画", "painting"], ["琴", "qin"], ["棋", "chess"],
+    ["函", "letter"], ["率", "ratio"], ["季", "season"], ["历", "calendar"],
+    ["龄", "age"], ["军", "army"], ["史", "history"], ["世", "world"],
+    ["国", "country"], ["违", "violate"], ["路", "way"],
 
-    // 自然、地理与建材 (29)
+    // 自然、地理与建材 (28)
     ["雨", "rain"], ["雪", "snow"], ["冰", "ice"], ["雾", "fog"],
     ["雷", "thunder"], ["云", "cloud"], ["虹", "rainbow"], ["瀑", "waterfall"],
     ["泉", "fount"], ["浪", "wave"], ["山", "mountain"], ["海", "ocean"],
     ["河", "river"], ["岛", "island"], ["洞", "cave"], ["林", "forest"],
     ["崖", "cliff"], ["谷", "valley"], ["漠", "desert"], ["旱", "drought"],
     ["涝", "flood"], ["震", "earthquake"], ["砼", "concrete"], ["烟", "smoke"],
-    ["锈", "rust"], ["霞", "afterglow"], ["玉", "jade"], ["银", "silver"],
-    ["沫", "foam"],
+    ["锈", "rust"], ["霞", "afterglow"], ["银", "silver"], ["沫", "foam"],
 
     // 植物与生物部件 (11)
     ["花", "flower"], ["根", "root"], ["叶", "leaf"], ["藤", "vine"],
-    ["竹", "bamboo"], ["核", "core"], ["刺", "thorn"], ["壳", "shell"],
+    ["草", "grass"], ["核", "core"], ["刺", "thorn"], ["壳", "shell"],
     ["巢", "nest"], ["翼", "wing"], ["果", "fruit"],
 
-    // 建筑、器物、服饰与饮食 (55)
+    // 建筑、器物、服饰与饮食 (52)
     ["桥", "bridge"], ["梯", "ladder"], ["井", "well"], ["门", "door"],
     ["窗", "window"], ["墙", "wall"], ["屋", "house"], ["床", "bed"],
     ["桌", "table"], ["灯", "lamp"], ["伞", "umbrella"], ["镜", "mirror"],
@@ -198,35 +206,97 @@ const TARGET_PAIRS = [
     ["针", "needle"], ["尺", "ruler"], ["骰", "dice"], ["船", "ship"],
     ["帆", "sail"], ["轮", "wheel"], ["箱", "box"], ["衣", "clothes"],
     ["鞋", "shoe"], ["巾", "towel"], ["帽", "hat"], ["瓶", "bottle"],
-    ["碗", "bowl"], ["锅", "pot"], ["扇", "fan"], ["梳", "comb"],
-    ["枕", "pillow"], ["烛", "candle"], ["墨", "ink"], ["笔", "pen"],
-    ["印", "stamp"], ["旗", "flag"], ["鼓", "drum"], ["汤", "soup"],
-    ["肉", "meat"], ["蛋", "egg"], ["奶", "milk"], ["蜜", "honey"],
-    ["酒", "alcohol"], ["茶", "tea"], ["盐", "salt"], ["糖", "sugar"],
-    ["醋", "vinegar"], ["椒", "chili"], ["柠", "lemon"],
+    ["碗", "bowl"], ["锅", "pot"], ["扇", "fan"], ["枕", "pillow"],
+    ["烛", "candle"], ["墨", "ink"], ["笔", "pen"], ["印", "stamp"],
+    ["旗", "flag"], ["鼓", "drum"], ["汤", "soup"], ["肉", "meat"],
+    ["蛋", "egg"], ["奶", "milk"], ["酒", "alcohol"], ["盐", "salt"],
+    ["糖", "sugar"], ["醋", "vinegar"], ["椒", "chili"], ["柠", "lemon"],
 
-    // 动物 (15)
+    // 动物 (12)
     ["龙", "dragon"], ["鱼", "fish"], ["鸟", "bird"], ["蛇", "snake"],
-    ["龟", "turtle"], ["蜂", "bee"], ["蚁", "ant"], ["蝶", "butterfly"],
-    ["蛛", "spider"], ["鲸", "whale"], ["猫", "cat"], ["羊", "sheep"],
-    ["鼠", "mouse"], ["虎", "tiger"], ["蟹", "crab"]
+    ["龟", "turtle"], ["蚁", "ant"], ["蝶", "butterfly"], ["蛛", "spider"],
+    ["鲸", "whale"], ["羊", "sheep"], ["虎", "tiger"], ["蟹", "crab"]
 ];
 
-export const LEVEL_CATALOG = Object.freeze(
-    TARGET_PAIRS.map(([concept, gloss]) => Object.freeze({
-        id: concept,
-        concept,
-        gloss,
-        acceptedAnswers: Object.freeze([concept])
-    }))
-);
+const CHALLENGE_EXTRA_PAIRS = [
+    // 由普通池移入挑战 (11)
+    ["耕", "plow"], ["秃", "bald"], ["梳", "comb"], ["猫", "cat"],
+    ["鼠", "mouse"], ["茶", "tea"], ["竹", "bamboo"], ["蜜", "honey"],
+    ["玉", "jade"], ["蜂", "bee"], ["诗", "poem"],
+
+    // 抽象品性、心智与情感言语 (36)
+    ["迷", "lost"], ["盼", "expect"], ["惊", "startle"], ["惯", "habit"],
+    ["偶", "coincidence"], ["必", "inevitable"], ["凡", "ordinary"], ["奇", "strange"],
+    ["巧", "deft"], ["拙", "clumsy"], ["谦", "humble"], ["吝", "stingy"],
+    ["奢", "lavish"], ["躁", "impatient"], ["慈", "merciful"], ["狠", "ruthless"],
+    ["勇", "brave"], ["怯", "timid"], ["勤", "diligent"], ["雅", "elegant"],
+    ["俗", "vulgar"], ["敬", "respect"], ["悯", "pity"], ["嘲", "mock"],
+    ["瞒", "conceal"], ["诬", "slander"], ["默", "silent"], ["叹", "sigh"],
+    ["惜", "cherish"], ["谐", "harmony"], ["兼", "dual"], ["圣", "sacred"],
+    ["庆", "celebrate"], ["促", "urge"], ["迎", "welcome"], ["遵", "obey"],
+
+    // 数理、秩序、制度与角色 (22)
+    ["倍", "multiple"], ["均", "average"], ["余", "remainder"], ["序", "order"],
+    ["寸", "inch"], ["缘", "destiny"], ["兆", "omen"], ["忌", "taboo"],
+    ["礼", "etiquette"], ["契", "contract"], ["证", "proof"], ["账", "ledger"],
+    ["押", "pawn"], ["赏", "bounty"], ["廉", "incorrupt"], ["阵", "formation"],
+    ["城", "city"], ["疆", "frontier"], ["侠", "hero"], ["奴", "slave"],
+    ["官", "official"], ["辈", "generation"],
+
+    // 物理态、几何、质感、时空与元素 (44)
+    ["直", "straight"], ["斜", "slant"], ["扁", "flat"], ["齐", "aligned"],
+    ["紧", "tight"], ["松", "loose"], ["密", "dense"], ["疏", "sparse"],
+    ["叠", "stack"], ["折", "fold"], ["绕", "coil"], ["堵", "block"],
+    ["漏", "leak"], ["溢", "overflow"], ["黏", "sticky"], ["浓", "intense"],
+    ["淡", "bland"], ["浊", "turbid"], ["暖", "warm"], ["闪", "flash"],
+    ["恒", "eternal"], ["暂", "brief"], ["频", "frequent"], ["罕", "rare"],
+    ["兴", "thrive"], ["衰", "decline"], ["迟", "late"], ["点", "dot"],
+    ["格", "grid"], ["遍", "everywhere"], ["净", "clean"], ["艳", "vivid"],
+    ["腻", "cloyed"], ["春", "spring"], ["夏", "summer"], ["秋", "autumn"],
+    ["冬", "winter"], ["磁", "magnet"], ["铜", "bronze"], ["汞", "mercury"],
+    ["氢", "hydrogen"], ["氧", "oxygen"], ["炸", "explode"], ["胀", "swell"],
+
+    // 体态、生理与动作 (33)
+    ["胖", "fat"], ["瘦", "lean"], ["晕", "dizzy"], ["疲", "weary"],
+    ["脉", "pulse"], ["舌", "tongue"], ["腰", "waist"], ["眨", "blink"],
+    ["嗅", "sniff"], ["窒", "suffocate"], ["颤", "shiver"], ["洗", "wash"],
+    ["晒", "bask"], ["缝", "sew"], ["绑", "tie"], ["吹", "blow"],
+    ["吸", "inhale"], ["咬", "bite"], ["跪", "kneel"], ["染", "dye"],
+    ["检", "examine"], ["陷", "trap"], ["滚", "roll"], ["扮", "disguise"],
+    ["压", "press"], ["旅", "travel"], ["返", "return"], ["潜", "dive"],
+    ["跌", "fall"], ["结", "knot"], ["储", "store"], ["磨", "grind"],
+    ["页", "page"],
+
+    // 自然、材质、场所、器物与动植物 (22)
+    ["霜", "frost"], ["星", "star"], ["电", "electricity"], ["潮", "tide"],
+    ["湖", "lake"], ["岸", "shore"], ["尘", "dust"], ["炭", "charcoal"],
+    ["油", "oil"], ["珠", "pearl"], ["瓷", "porcelain"], ["市", "market"],
+    ["港", "harbor"], ["碑", "stele"], ["刀", "knife"], ["秤", "scale"],
+    ["钟", "clock"], ["锚", "anchor"], ["笼", "cage"], ["萤", "firefly"],
+    ["莲", "lotus"], ["苔", "moss"]
+];
+
+const toLevelEntry = ([concept, gloss]) => Object.freeze({
+    id: concept,
+    concept,
+    gloss,
+    acceptedAnswers: Object.freeze([concept])
+});
+
+export const LEVEL_CATALOG = Object.freeze(NORMAL_TARGET_PAIRS.map(toLevelEntry));
+export const CHALLENGE_EXTRA_CATALOG = Object.freeze(CHALLENGE_EXTRA_PAIRS.map(toLevelEntry));
+export const CHALLENGE_LEVEL_CATALOG = Object.freeze([
+    ...LEVEL_CATALOG,
+    ...CHALLENGE_EXTRA_CATALOG
+]);
 
 export const TARGET_POOL_SET = new Set(LEVEL_CATALOG.map((level) => level.concept));
+export const CHALLENGE_TARGET_POOL_SET = new Set(CHALLENGE_LEVEL_CATALOG.map((level) => level.concept));
 
 // Deterministic pseudo-shuffled pool string for stable LLM prompt caching without semantic clustering
-function buildPromptPoolText() {
-    const chars = LEVEL_CATALOG.map((level) => level.concept);
-    let seed = 20261205;
+function buildPromptPoolText(catalog, initialSeed = 20261205) {
+    const chars = catalog.map((level) => level.concept);
+    let seed = initialSeed;
     for (let i = chars.length - 1; i > 0; i -= 1) {
         seed = (seed * 1664525 + 1013904223) >>> 0;
         const j = seed % (i + 1);
@@ -235,7 +305,25 @@ function buildPromptPoolText() {
     return chars.join(" ");
 }
 
-export const PROMPT_TARGET_POOL_TEXT = buildPromptPoolText();
+export const PROMPT_TARGET_POOL_TEXT = buildPromptPoolText(LEVEL_CATALOG, 20261205);
+export const CHALLENGE_PROMPT_TARGET_POOL_TEXT = buildPromptPoolText(CHALLENGE_LEVEL_CATALOG, 20261206);
+
+export function getTargetPool(mode = "normal") {
+    if (mode === "challenge") {
+        return {
+            mode: "challenge",
+            catalog: CHALLENGE_LEVEL_CATALOG,
+            poolSet: CHALLENGE_TARGET_POOL_SET,
+            promptText: CHALLENGE_PROMPT_TARGET_POOL_TEXT
+        };
+    }
+    return {
+        mode: "normal",
+        catalog: LEVEL_CATALOG,
+        poolSet: TARGET_POOL_SET,
+        promptText: PROMPT_TARGET_POOL_TEXT
+    };
+}
 
 export const REWARD_CATALOG = Object.freeze([
     {
@@ -281,6 +369,7 @@ export const PENALTY_CATALOG = Object.freeze([
 
 export const RUN_CONFIG = Object.freeze({
     levelCount: 10,
+    challengeLevelCount: 15,
     startingHealth: 5,
     startingSkips: 5,
     startingBandwidth: 80,
@@ -295,10 +384,20 @@ export const RUN_CONFIG = Object.freeze({
     guessRankLimits: Object.freeze([4, 3, 2, 1])
 });
 
-export function createLevelSequence({ randomize = RUN_CONFIG.randomizeLevels, random = Math.random } = {}) {
-    const levels = LEVEL_CATALOG.map((level) => ({ ...level }));
-    if (levels.length < RUN_CONFIG.levelCount) {
-        throw new Error(`目标字池数量不足 ${RUN_CONFIG.levelCount} 个。`);
+export function getLevelCount(mode = "normal") {
+    return mode === "challenge" ? RUN_CONFIG.challengeLevelCount : RUN_CONFIG.levelCount;
+}
+
+export function createLevelSequence({
+    randomize = RUN_CONFIG.randomizeLevels,
+    random = Math.random,
+    mode = "normal"
+} = {}) {
+    const { catalog } = getTargetPool(mode);
+    const levelCount = getLevelCount(mode);
+    const levels = catalog.map((level) => ({ ...level }));
+    if (levels.length < levelCount) {
+        throw new Error(`目标字池数量不足 ${levelCount} 个。`);
     }
     if (randomize) {
         for (let index = levels.length - 1; index > 0; index -= 1) {
@@ -306,13 +405,19 @@ export function createLevelSequence({ randomize = RUN_CONFIG.randomizeLevels, ra
             [levels[index], levels[swapIndex]] = [levels[swapIndex], levels[index]];
         }
     }
-    return levels.slice(0, RUN_CONFIG.levelCount);
+    return levels.slice(0, levelCount);
 }
 
-export function createReplacementLevel(excludedIds, random = Math.random, excludedConcepts = []) {
+export function createReplacementLevel(
+    excludedIds,
+    random = Math.random,
+    excludedConcepts = [],
+    mode = "normal"
+) {
+    const { catalog } = getTargetPool(mode);
     const excluded = new Set(excludedIds);
     const forbidden = new Set(excludedConcepts);
-    const candidates = LEVEL_CATALOG.filter(
+    const candidates = catalog.filter(
         (level) => !excluded.has(level.id) && !forbidden.has(level.concept)
     );
     if (candidates.length === 0) return null;

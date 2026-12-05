@@ -159,6 +159,126 @@
         </main>
     </div>
 
+    <!-- Difficulty Selection Modal -->
+    <div id="difficulty-overlay" class="modal-overlay" hidden>
+        <div id="difficulty-modal-card" class="modal-card difficulty-modal-card" role="dialog" aria-modal="true"
+            aria-labelledby="difficulty-title" tabindex="-1">
+            <button id="close-difficulty-btn" class="icon-close modal-corner-close" type="button" aria-label="关闭">×</button>
+            <div class="stage-panel-head">
+                <h2 id="difficulty-title">选择难度</h2>
+            </div>
+            <div class="choice-grid choice-grid-2">
+                <button id="choose-normal-btn" class="choice-card is-difficulty-card" type="button">
+                    <span class="choice-title">普通</span>
+                </button>
+                <button id="choose-challenge-btn" class="choice-card is-difficulty-card" type="button">
+                    <span class="choice-title">挑战</span>
+                    <span id="challenge-lock-note" class="difficulty-note" hidden>通关普通模式解锁</span>
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <!-- Challenge Mode Setup Modal (Allocate Points / Optional Irrevocable Base Swap) -->
+    <div id="challenge-overlay" class="modal-overlay" hidden>
+        <div id="challenge-modal-card" class="modal-card challenge-modal-card" role="dialog" aria-modal="true"
+            tabindex="-1">
+            <button id="cancel-challenge-setup-btn" class="icon-close modal-corner-close" type="button"
+                aria-label="关闭">×</button>
+
+            <!-- Step 1: Allocate 12 points -->
+            <section id="challenge-allocate-panel" class="event-stage" aria-labelledby="allocate-title" hidden>
+                <div class="stage-panel-head">
+                    <p class="card-eyebrow">一之二</p>
+                    <h2 id="allocate-title">分配点数</h2>
+                    <p class="allocate-budget">剩余点数 <strong id="challenge-points-left">0</strong> / 12</p>
+                </div>
+                <div class="choice-grid choice-grid-3">
+                    <div class="alloc-card">
+                        <span class="alloc-label">生命</span>
+                        <strong id="alloc-health-val" class="alloc-value">3</strong>
+                        <div class="alloc-controls">
+                            <button id="alloc-health-dec" class="button button-outline alloc-btn" type="button"
+                                aria-label="减少生命">−</button>
+                            <button id="alloc-health-inc" class="button button-outline alloc-btn" type="button"
+                                aria-label="增加生命">+</button>
+                        </div>
+                    </div>
+                    <div class="alloc-card">
+                        <span class="alloc-label">换题</span>
+                        <strong id="alloc-skips-val" class="alloc-value">3</strong>
+                        <div class="alloc-controls">
+                            <button id="alloc-skips-dec" class="button button-outline alloc-btn" type="button"
+                                aria-label="减少换题">−</button>
+                            <button id="alloc-skips-inc" class="button button-outline alloc-btn" type="button"
+                                aria-label="增加换题">+</button>
+                        </div>
+                    </div>
+                    <div class="alloc-card">
+                        <span class="alloc-label">配额</span>
+                        <strong id="alloc-bandwidth-val" class="alloc-value">60 字</strong>
+                        <div class="alloc-controls">
+                            <button id="alloc-bandwidth-dec" class="button button-outline alloc-btn" type="button"
+                                aria-label="减少配额">−</button>
+                            <button id="alloc-bandwidth-inc" class="button button-outline alloc-btn" type="button"
+                                aria-label="增加配额">+</button>
+                        </div>
+                    </div>
+                </div>
+                <p id="challenge-allocate-message" class="inline-message" aria-live="polite"></p>
+                <div class="stage-footer stage-footer-row">
+                    <button id="reset-challenge-points-btn" class="button button-outline" type="button">重置</button>
+                    <button id="confirm-challenge-points-btn" class="button button-primary" type="button">确认</button>
+                </div>
+            </section>
+
+            <!-- Step 2: 取舍 (2 system + 4 player -> random pack, or skip) -->
+            <section id="challenge-swap-pick-panel" class="event-stage" aria-labelledby="swap-pick-title" hidden>
+                <div class="stage-panel-head">
+                    <p class="card-eyebrow">二之二</p>
+                    <h2 id="swap-pick-title">取舍</h2>
+                </div>
+                <div class="swap-status-bar">
+                    <div class="swap-status-group">
+                        <span class="swap-status-label">系统已选</span>
+                        <div id="swap-system-tiles" class="swap-mini-tiles"></div>
+                    </div>
+                    <div class="swap-status-group">
+                        <span class="swap-status-label">自选</span>
+                        <div id="swap-player-tiles" class="swap-mini-tiles"></div>
+                    </div>
+                </div>
+                <div id="swap-base-grid" class="swap-base-grid" aria-label="基础字库选择"></div>
+                <p id="challenge-swap-message" class="inline-message" aria-live="polite"></p>
+                <div class="stage-footer stage-footer-row">
+                    <button id="skip-challenge-swap-btn" class="button button-outline" type="button">跳过不换</button>
+                    <button id="confirm-challenge-swap-btn" class="button button-primary" type="button" disabled>交换随机汉字包</button>
+                </div>
+            </section>
+
+            <!-- Step 2b: Swap Result Reveal -->
+            <section id="challenge-swap-reveal-panel" class="event-stage" aria-labelledby="swap-reveal-title" hidden>
+                <div class="stage-panel-head">
+                    <p class="card-eyebrow">取舍完成</p>
+                    <h2 id="swap-reveal-title">获得字包</h2>
+                </div>
+                <div class="swap-reveal-body">
+                    <div class="swap-reveal-pack">
+                        <span id="swap-reveal-pack-name" class="swap-reveal-pack-name"></span>
+                        <div id="swap-reveal-pack-tiles" class="pack-preview-tiles"></div>
+                    </div>
+                    <div class="swap-reveal-lost">
+                        <span class="swap-status-label">已禁用基础字</span>
+                        <div id="swap-reveal-lost-tiles" class="pack-preview-tiles"></div>
+                    </div>
+                </div>
+                <div class="stage-footer">
+                    <button id="enter-challenge-run-btn" class="button button-primary button-large" type="button">进入第 1 关</button>
+                </div>
+            </section>
+        </div>
+    </div>
+
     <!-- Between-Level Roguelike Event Overlay (Reward / Pack Shop / Penalty / Anomia) -->
     <div id="event-overlay" class="modal-overlay" hidden>
         <div id="event-modal-card" class="modal-card event-modal-card" role="dialog" aria-modal="true" tabindex="-1">
@@ -201,6 +321,19 @@
                     <h2 id="word-loss-title">永久禁用一组</h2>
                 </div>
                 <div id="word-loss-options" class="choice-grid choice-grid-3"></div>
+            </section>
+
+            <!-- Challenge Finale Intro (replaces rest stage after Level 10) -->
+            <section id="finale-intro-panel" class="event-stage" aria-labelledby="finale-intro-title" hidden>
+                <div class="stage-panel-head">
+                    <h2 id="finale-intro-title">进入终局</h2>
+                </div>
+                <p class="finale-intro-desc">
+                    接下来还有 <strong>5</strong> 题，过关后不再有补给、交易与新诅咒，必须依靠现有资源完成最后 <strong>5</strong> 关。
+                </p>
+                <div class="stage-footer">
+                    <button id="enter-finale-btn" class="button button-primary button-large" type="button">继续</button>
+                </div>
             </section>
         </div>
     </div>

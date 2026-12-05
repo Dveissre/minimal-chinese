@@ -1,14 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
+    CHALLENGE_POINT_BUDGET,
     INITIAL_STATE,
     canAffordWordPack,
     gameReducer,
     getPenaltyPreview,
-    getWordPackCost
+    getSwappableBaseWordIds,
+    getWordPackCost,
+    isResumableState
 } from "../src/game-state.js";
 import { buildGuessMessages, buildRequestPayload, isApiConfigured, parseGuessResponse } from "../src/guess-api.js";
-import { WORD_CATEGORIES } from "../src/words.js";
+import { CHALLENGE_TARGET_POOL_SET, WORD_CATEGORIES, WORD_PACK_CATALOG } from "../src/words.js";
 
 const deterministicRandom = () => 0.1;
 const sampleWordId = WORD_CATEGORIES[0].words[0].id;
@@ -176,10 +179,21 @@ test("parseGuessResponse strips thinking/fences, strictly filters out-of-pool an
     const shortRaw = `{"guesses": ["贪", "欲", "色", "钱", "酒"]}`;
     assert.deepEqual(parseGuessResponse(shortRaw, "多欲"), ["贪", "酒", "×", "×", "×"]);
 
-    const messages = buildGuessMessages("不能看的人");
-    assert.equal(messages.length, 2);
-    assert.ok(messages[0].content.includes("字池："));
-    assert.ok(!messages[0].content.includes("satiated"));
+    // Challenge-only char "汞" is rejected in normal mode but accepted in challenge mode
+    const challengeRaw = `{"guesses": ["汞", "梦", "影", "镜", "空"]}`;
+    assert.deepEqual(parseGuessResponse(challengeRaw, "液", { mode: "normal" }), ["梦", "影", "镜", "空", "×"]);
+    assert.deepEqual(parseGuessResponse(challengeRaw, "液", { mode: "challenge" }), ["汞", "梦", "影", "镜", "空"]);
+
+    const normalMessages = buildGuessMessages("不可看之人");
+    assert.equal(normalMessages.length, 2);
+    assert.ok(normalMessages[0].content.includes("字池："));
+    assert.ok(normalMessages[0].content.includes("禁止拆字"));
+    assert.ok(!normalMessages[0].content.includes("satiated"));
+    assert.ok(!normalMessages[0].content.includes("汞"));
+
+    const challengeMessages = buildGuessMessages("不可看之人", { mode: "challenge" });
+    assert.ok(challengeMessages[0].content.includes("汞"));
+    assert.ok(challengeMessages[0].content.includes("禁止拆字"));
 });
 
 test("buildRequestPayload sets reasoning controls cleanly and omits max_tokens", () => {
@@ -210,7 +224,10 @@ test("buildRequestPayload sets reasoning controls cleanly and omits max_tokens",
     assert.equal(sfLow.enable_thinking, true);
     assert.equal(sfLow.thinking_budget, 256);
     assert.equal(sfLow.response_format.type, "json_schema");
-    assert.equal(sfLow.response_format.json_schema.schema.properties.guesses.items.enum.length, 314);
+    assert.equal(sfLow.response_format.json_schema.schema.properties.guesses.items.enum.length, 341);
+
+    const sfChallenge = buildRequestPayload(sfCfg, [{ role: "user", content: "hi" }], { useResponseSchema: true, mode: "challenge" });
+    assert.equal(sfChallenge.response_format.json_schema.schema.properties.guesses.items.enum.length, 509);
 
     const sfOff = buildRequestPayload({ ...sfCfg, reasoningMode: "off" }, [{ role: "user", content: "hi" }]);
     assert.equal(sfOff.enable_thinking, false);
@@ -219,4 +236,178 @@ test("buildRequestPayload sets reasoning controls cleanly and omits max_tokens",
     assert.equal(isApiConfigured({ preset: "builtin", endpoint: "https://example.workers.dev" }), true);
     assert.equal(isApiConfigured({ preset: "siliconflow", endpoint: sfCfg.endpoint, model: sfCfg.model, apiKey: "" }), false);
     assert.equal(isApiConfigured({ preset: "siliconflow", endpoint: sfCfg.endpoint, model: sfCfg.model, apiKey: "sk-test" }), true);
+});
+
+test("First normal victory sets justUnlockedChallenge; subsequent clears do not", () => {
+    let state = gameReducer(INITIAL_STATE, { type: "START_RUN", mode: "normal", random: deterministicRandom });
+    state.run.levelIndex = 9;
+    const target = state.run.levels[9].concept;
+
+    state = gameReducer(state, { type: "ADD_WORD", wordId: sampleWordId });
+    state = gameReducer(state, { type: "SUBMIT_STARTED" });
+    state = gameReducer(state, { type: "EVALUATION_RECEIVED", guesses: [target, "×", "×", "×", "×"] });
+
+    const firstClear = gameReducer(state, { type: "CONTINUE_RESULT", wasChallengeUnlocked: false });
+    assert.equal(firstClear.screen, "summary");
+    assert.equal(firstClear.phase, "complete");
+    assert.equal(firstClear.run.justUnlockedChallenge, true);
+
+    const repeatClear = gameReducer(state, { type: "CONTINUE_RESULT", wasChallengeUnlocked: true });
+    assert.equal(repeatClear.run.justUnlockedChallenge, false);
+});
+
+test("Challenge mode allocation enforces 12-point budget, bounds, and skip-swap entry", () => {
+    let state = gameReducer(INITIAL_STATE, { type: "START_CHALLENGE_SETUP" });
+    assert.equal(state.phase, "challenge-allocate");
+    assert.deepEqual(
+        {
+            h: state.challengeSetup.healthPoints,
+            s: state.challengeSetup.skipPoints,
+            b: state.challengeSetup.bandwidthPoints
+        },
+        { h: 3, s: 3, b: 6 }
+    );
+
+    // Budget full (12): cannot increment any stat
+    state = gameReducer(state, { type: "ADJUST_CHALLENGE_POINTS", stat: "healthPoints", delta: 1 });
+    assert.equal(state.challengeSetup.healthPoints, 3);
+
+    // Decrement skips down to 0, then verify cannot go below 0
+    for (let i = 0; i < 4; i += 1) {
+        state = gameReducer(state, { type: "ADJUST_CHALLENGE_POINTS", stat: "skipPoints", delta: -1 });
+    }
+    assert.equal(state.challengeSetup.skipPoints, 0);
+
+    // Cannot confirm while points remain unspent
+    const blocked = gameReducer(state, { type: "CONFIRM_CHALLENGE_ALLOCATION" });
+    assert.equal(blocked.phase, "challenge-allocate");
+
+    // Put 2 into bandwidth, 1 into health -> 4 / 0 / 80
+    state = gameReducer(state, { type: "ADJUST_CHALLENGE_POINTS", stat: "bandwidthPoints", delta: 1 });
+    state = gameReducer(state, { type: "ADJUST_CHALLENGE_POINTS", stat: "bandwidthPoints", delta: 1 });
+    state = gameReducer(state, { type: "ADJUST_CHALLENGE_POINTS", stat: "healthPoints", delta: 1 });
+    assert.equal(
+        state.challengeSetup.healthPoints + state.challengeSetup.skipPoints + state.challengeSetup.bandwidthPoints,
+        CHALLENGE_POINT_BUDGET
+    );
+
+    state = gameReducer(state, { type: "CONFIRM_CHALLENGE_ALLOCATION", random: deterministicRandom });
+    assert.equal(state.screen, "game");
+    assert.equal(state.phase, "challenge-swap-pick");
+    assert.equal(state.challengeSetup.systemWordIds.length, 2);
+
+    // Skip swap enters challenge run directly
+    state = gameReducer(state, { type: "SKIP_CHALLENGE_SWAP" });
+    assert.equal(state.screen, "game");
+    assert.equal(state.phase, "compose");
+    assert.equal(state.run.mode, "challenge");
+    assert.equal(state.run.health, 4);
+    assert.equal(state.run.skips, 0);
+    assert.equal(state.run.bandwidth, 80);
+    assert.equal(state.run.constraints.disabledWordIds.length, 0);
+    assert.equal(state.run.ownedPackIds.length, 0);
+    assert.equal(state.run.levels.length, 15);
+    assert.equal(state.run.progress.length, 15);
+    assert.ok(state.run.levels.every((lvl) => CHALLENGE_TARGET_POOL_SET.has(lvl.concept)));
+});
+
+test("Challenge mode level 10 opens finale-intro modal; levels 11..14 skip rest and level 15 completes", () => {
+    let state = gameReducer(INITIAL_STATE, { type: "START_CHALLENGE_SETUP" });
+    state = gameReducer(state, { type: "CONFIRM_CHALLENGE_ALLOCATION", random: deterministicRandom });
+    state = gameReducer(state, { type: "SKIP_CHALLENGE_SWAP" });
+
+    // Level 9 (index 8) still enters reward stage
+    state.run.levelIndex = 8;
+    const t9 = state.run.levels[8].concept;
+    state = gameReducer(state, { type: "ADD_WORD", wordId: sampleWordId });
+    state = gameReducer(state, { type: "SUBMIT_STARTED" });
+    state = gameReducer(state, { type: "EVALUATION_RECEIVED", guesses: [t9, "×", "×", "×", "×"] });
+    const after9 = gameReducer(state, { type: "CONTINUE_RESULT", random: deterministicRandom });
+    assert.equal(after9.phase, "reward");
+
+    // Level 10 (index 9) opens finale-intro modal, then ENTER_FINALE enters Level 11
+    state.phase = "compose";
+    state.encounter = { draft: [], latestGuesses: [] };
+    state.run.levelIndex = 9;
+    const t10 = state.run.levels[9].concept;
+    state = gameReducer(state, { type: "ADD_WORD", wordId: sampleWordId });
+    state = gameReducer(state, { type: "SUBMIT_STARTED" });
+    state = gameReducer(state, { type: "EVALUATION_RECEIVED", guesses: [t10, "×", "×", "×", "×"] });
+    state = gameReducer(state, { type: "CONTINUE_RESULT", random: deterministicRandom });
+    assert.equal(state.phase, "finale-intro");
+    assert.equal(isResumableState(state), true);
+
+    state = gameReducer(state, { type: "ENTER_FINALE" });
+    assert.equal(state.phase, "compose");
+    assert.equal(state.run.levelIndex, 10);
+
+    // Levels 11..14 (indices 10..13) skip rest stages and advance directly
+    for (let idx = 10; idx <= 13; idx += 1) {
+        state.run.levelIndex = idx;
+        const target = state.run.levels[idx].concept;
+        state = gameReducer(state, { type: "ADD_WORD", wordId: sampleWordId });
+        state = gameReducer(state, { type: "SUBMIT_STARTED" });
+        state = gameReducer(state, { type: "EVALUATION_RECEIVED", guesses: [target, "×", "×", "×", "×"] });
+        state = gameReducer(state, { type: "CONTINUE_RESULT", random: deterministicRandom });
+        assert.equal(state.phase, "compose");
+        assert.equal(state.run.levelIndex, idx + 1);
+    }
+
+    // Level 15 (index 14) finishes the challenge run
+    const t15 = state.run.levels[14].concept;
+    state = gameReducer(state, { type: "ADD_WORD", wordId: sampleWordId });
+    state = gameReducer(state, { type: "SUBMIT_STARTED" });
+    state = gameReducer(state, { type: "EVALUATION_RECEIVED", guesses: [t15, "×", "×", "×", "×"] });
+    state = gameReducer(state, { type: "CONTINUE_RESULT", wasChallengeUnlocked: true });
+    assert.equal(state.screen, "summary");
+    assert.equal(state.phase, "complete");
+    assert.equal(state.run.justUnlockedChallenge, false);
+});
+
+test("Challenge mode 2+4 base swap (取舍) grants random pack and cannot be cancelled", () => {
+    let state = gameReducer(INITIAL_STATE, { type: "START_CHALLENGE_SETUP" });
+    state = gameReducer(state, { type: "CONFIRM_CHALLENGE_ALLOCATION", random: deterministicRandom });
+
+    assert.equal(state.screen, "game");
+    assert.equal(state.phase, "challenge-swap-pick");
+    assert.equal(state.challengeSetup.systemWordIds.length, 2);
+    assert.equal(isResumableState(state), true);
+
+    // Irrevocable: CANCEL_CHALLENGE_SETUP must be ignored
+    const afterCancel = gameReducer(state, { type: "CANCEL_CHALLENGE_SETUP" });
+    assert.equal(afterCancel.phase, "challenge-swap-pick");
+
+    // Cannot toggle system-locked words or punctuation
+    const punctId = WORD_CATEGORIES.find((c) => c.id === "punctuation").words[0].id;
+    state = gameReducer(state, { type: "TOGGLE_CHALLENGE_SWAP_WORD", wordId: state.challengeSetup.systemWordIds[0] });
+    state = gameReducer(state, { type: "TOGGLE_CHALLENGE_SWAP_WORD", wordId: punctId });
+    assert.equal(state.challengeSetup.selectedWordIds.length, 0);
+
+    // Pick 4 non-system base words
+    const candidates = getSwappableBaseWordIds().filter((id) => !state.challengeSetup.systemWordIds.includes(id));
+    for (let i = 0; i < 4; i += 1) {
+        state = gameReducer(state, { type: "TOGGLE_CHALLENGE_SWAP_WORD", wordId: candidates[i] });
+    }
+    assert.equal(state.challengeSetup.selectedWordIds.length, 4);
+
+    // 5th pick rejected
+    state = gameReducer(state, { type: "TOGGLE_CHALLENGE_SWAP_WORD", wordId: candidates[4] });
+    assert.equal(state.challengeSetup.selectedWordIds.length, 4);
+
+    // Confirm swap -> disables 6 base words and grants 1 pack
+    state = gameReducer(state, { type: "CONFIRM_CHALLENGE_SWAP", random: deterministicRandom });
+    assert.equal(state.phase, "challenge-swap-reveal");
+    assert.equal(state.run.constraints.disabledWordIds.length, 6);
+    assert.equal(state.run.ownedPackIds.length, 1);
+    assert.ok(WORD_PACK_CATALOG.some((p) => p.id === state.challengeSetup.grantedPackId));
+    assert.equal(isResumableState(state), true);
+
+    // Enter run
+    state = gameReducer(state, { type: "ENTER_CHALLENGE_RUN" });
+    assert.equal(state.phase, "compose");
+    assert.equal(state.challengeSetup, null);
+    assert.equal(state.run.mode, "challenge");
+    assert.equal(state.run.health, 3);
+    assert.equal(state.run.skips, 3);
+    assert.equal(state.run.bandwidth, 60);
 });
