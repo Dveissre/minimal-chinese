@@ -14,13 +14,13 @@ const deterministicRandom = () => 0.1;
 const sampleWordId = WORD_CATEGORIES[0].words[0].id;
 const sampleWordId2 = WORD_CATEGORIES[0].words[1].id;
 
-test("START_RUN initializes resources with calibrated 50-char quota", () => {
+test("START_RUN initializes resources with calibrated 80-char quota", () => {
     const state = gameReducer(INITIAL_STATE, { type: "START_RUN", random: deterministicRandom });
     assert.equal(state.screen, "game");
     assert.equal(state.phase, "compose");
     assert.equal(state.run.health, 5);
     assert.equal(state.run.skips, 5);
-    assert.equal(state.run.bandwidth, 50);
+    assert.equal(state.run.bandwidth, 80);
     assert.equal(state.run.levels.length, 10);
     assert.equal(state.run.constraints.maxGuessRank, 5);
 });
@@ -53,7 +53,7 @@ test("Failed guess deducts quota and health; success enters reward -> shop -> pe
     assert.equal(state.phase, "result");
     assert.equal(state.result.status, "failure");
     assert.equal(state.run.health, 4);
-    assert.equal(state.run.bandwidth, 48);
+    assert.equal(state.run.bandwidth, 78);
 
     state = gameReducer(state, { type: "CONTINUE_RESULT" });
     assert.equal(state.phase, "compose");
@@ -62,7 +62,7 @@ test("Failed guess deducts quota and health; success enters reward -> shop -> pe
     state = gameReducer(state, { type: "SUBMIT_STARTED" });
     state = gameReducer(state, { type: "EVALUATION_RECEIVED", guesses: ["×", target, "×", "×", "×"] });
     assert.equal(state.result.status, "success");
-    assert.equal(state.run.bandwidth, 46);
+    assert.equal(state.run.bandwidth, 76);
 
     // 3. Reward stage (no bonus on level 1)
     state = gameReducer(state, { type: "CONTINUE_RESULT", random: deterministicRandom });
@@ -70,7 +70,7 @@ test("Failed guess deducts quota and health; success enters reward -> shop -> pe
     assert.equal(state.run.bonusRewardId, null);
 
     state = gameReducer(state, { type: "CHOOSE_REWARD", rewardId: "bandwidth-15", random: deterministicRandom });
-    assert.equal(state.run.bandwidth, 61);
+    assert.equal(state.run.bandwidth, 91);
     assert.equal(state.phase, "word-pack-shop");
     assert.equal(state.exchange.offers.length, 3);
 
@@ -78,7 +78,7 @@ test("Failed guess deducts quota and health; success enters reward -> shop -> pe
     const bandwidthOffer = state.exchange.offers.find((o) => o.resource === "bandwidth");
     assert.equal(getWordPackCost(state.run, "bandwidth"), 10);
     state = gameReducer(state, { type: "BUY_WORD_PACK", packId: bandwidthOffer.packId, random: deterministicRandom });
-    assert.equal(state.run.bandwidth, 51);
+    assert.equal(state.run.bandwidth, 81);
     assert.equal(getWordPackCost(state.run, "bandwidth"), 20);
     assert.equal(state.phase, "penalty");
 

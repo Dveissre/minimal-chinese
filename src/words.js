@@ -283,7 +283,7 @@ export const RUN_CONFIG = Object.freeze({
     levelCount: 10,
     startingHealth: 5,
     startingSkips: 5,
-    startingBandwidth: 50,
+    startingBandwidth: 80,
     randomizeLevels: true,
     wordPackShopEnabled: true,
     wordPackBaseCosts: Object.freeze({
