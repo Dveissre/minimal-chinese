@@ -6,14 +6,14 @@ export const HAS_BUILTIN_PROXY = Boolean(DEFAULT_PROXY_URL.trim());
 
 export const REASONING_MODES = Object.freeze([
     {
+        id: "low",
+        label: "轻度思考（推荐）",
+        hint: "兼顾猜字准确度与速度（DeepSeek 传 reasoning_effort: low；硅基流动传 thinking_budget: 256）。"
+    },
+    {
         id: "off",
         label: "关闭思考（极速）",
         hint: "关闭模型思考链（DeepSeek / 硅基流动支持），响应最快。"
-    },
-    {
-        id: "low",
-        label: "轻度思考",
-        hint: "兼顾猜字准确度与速度（DeepSeek 传 reasoning_effort: low；硅基流动传 thinking_budget: 1024）。"
     },
     {
         id: "default",
@@ -28,7 +28,7 @@ export const API_PRESETS = Object.freeze([
         name: "默认免费通道（Xing4.1-Preview）",
         endpoint: DEFAULT_PROXY_URL,
         model: DEFAULT_PROXY_MODEL,
-        defaultReasoningMode: "off",
+        defaultReasoningMode: "low",
         requiresApiKey: false,
         hint: HAS_BUILTIN_PROXY
             ? "开箱即玩，无需填写 API Key（通过硅基流动限时免费通道转发）。"
@@ -155,12 +155,37 @@ export function isApiConfigured(config) {
     return Boolean(config?.endpoint && config?.model && config?.apiKey);
 }
 
+const TARGET_POOL_CHARS = Array.from(PROMPT_TARGET_POOL_TEXT.replace(/\s+/g, ""));
+
 const SYSTEM_PROMPT = [
-    "你是中文猜字AI。根据简短单字描述，凭直觉快速从下方候选字池选出最可能的5个不同单字，按把握从高到低排序。",
-    "要求：以语义为主（兼顾明显拆字/词组联想）；简短思考，切勿逐字遍历字池；5字须全在字池内且不含描述中已出现的字；仅输出JSON：{\"guesses\":[\"字1\",\"字2\",\"字3\",\"字4\",\"字5\"]}",
+    "你是中文猜字AI。根据简短单字描述，凭直觉快速从下方候选字池选出最可能的6到8个不同单字，按把握从高到低排序。",
+    "要求：以语义为主（兼顾明显拆字/词组联想）；所选字须全在字池内且不含描述中已出现的字；仅输出JSON：{\"guesses\":[\"字1\",\"字2\",...]}",
     "字池：",
     PROMPT_TARGET_POOL_TEXT
 ].join("\n");
+
+const GUESS_RESPONSE_FORMAT = Object.freeze({
+    type: "json_schema",
+    json_schema: {
+        name: "chinese_char_guesses",
+        schema: {
+            type: "object",
+            properties: {
+                guesses: {
+                    type: "array",
+                    items: {
+                        type: "string",
+                        enum: TARGET_POOL_CHARS
+                    },
+                    minItems: 5,
+                    maxItems: 8
+                }
+            },
+            required: ["guesses"],
+            additionalProperties: false
+        }
+    }
+});
 
 export function buildGuessMessages(description) {
     return [
@@ -169,20 +194,29 @@ export function buildGuessMessages(description) {
     ];
 }
 
-export function buildRequestPayload(config, messages, { reasoningModeOverride = null, includeReasoningOptions = true } = {}) {
+export function buildRequestPayload(
+    config,
+    messages,
+    { reasoningModeOverride = null, includeReasoningOptions = true, useResponseSchema = false } = {}
+) {
     const body = {
         model: config.model,
         messages,
         temperature: 0.2
     };
 
+    const isDeepSeek = /deepseek\.com/i.test(config.endpoint || "");
+    const isSiliconFlow = /siliconflow\.(cn|com)/i.test(config.endpoint || "");
+
+    if (useResponseSchema && isSiliconFlow) {
+        body.response_format = GUESS_RESPONSE_FORMAT;
+    }
+
     if (!includeReasoningOptions) {
         return body;
     }
 
     const mode = reasoningModeOverride || config.reasoningMode || "low";
-    const isDeepSeek = /deepseek\.com/i.test(config.endpoint || "");
-    const isSiliconFlow = /siliconflow\.(cn|com)/i.test(config.endpoint || "");
 
     if (mode === "off") {
         if (isDeepSeek) {
@@ -193,7 +227,7 @@ export function buildRequestPayload(config, messages, { reasoningModeOverride = 
     } else if (mode === "low") {
         if (isSiliconFlow) {
             body.enable_thinking = true;
-            body.thinking_budget = 1024;
+            body.thinking_budget = 256;
         } else {
             body.reasoning_effort = "low";
         }
@@ -242,27 +276,25 @@ export function parseGuessResponse(rawText, description = "") {
     const picked = [];
     const seen = new Set();
 
-    const tryPush = (token, requirePool) => {
+    const tryPush = (token) => {
         if (picked.length >= 5) return;
         const trimmed = String(token ?? "").trim();
         if (!isSingleCjkChar(trimmed)) return;
         if (seen.has(trimmed) || forbidden.has(trimmed)) return;
-        if (requirePool && !TARGET_POOL_SET.has(trimmed)) return;
+        if (!TARGET_POOL_SET.has(trimmed)) return;
         seen.add(trimmed);
         picked.push(trimmed);
     };
 
     if (Array.isArray(rawList)) {
-        rawList.forEach((item) => tryPush(item, true));
-        rawList.forEach((item) => tryPush(item, false));
+        rawList.forEach((item) => tryPush(item));
     } else {
         const cjkMatches = cleaned.match(/[\u3400-\u9fff]/g) || [];
-        cjkMatches.forEach((ch) => tryPush(ch, true));
-        cjkMatches.forEach((ch) => tryPush(ch, false));
+        cjkMatches.forEach((ch) => tryPush(ch));
     }
 
     if (picked.length === 0) {
-        throw new Error("AI 未返回可识别的单字列表，请重试。");
+        throw new Error("AI 未返回目标字池内的有效单字，请重试。");
     }
 
     while (picked.length < 5) {
@@ -319,18 +351,36 @@ async function sendRawRequest(config, body, timeoutMs) {
     }
 }
 
-async function postChatCompletion(config, messages, { timeoutMs = 90000, reasoningModeOverride = null } = {}) {
+async function postChatCompletion(
+    config,
+    messages,
+    { timeoutMs = 90000, reasoningModeOverride = null, useResponseSchema = false } = {}
+) {
     if (!isApiConfigured(config)) {
         throw new Error("请先在右上角「AI 设置」中配置 API Key 与模型。");
     }
 
-    const body = buildRequestPayload(config, messages, { reasoningModeOverride, includeReasoningOptions: true });
+    let body = buildRequestPayload(config, messages, {
+        reasoningModeOverride,
+        includeReasoningOptions: true,
+        useResponseSchema
+    });
     let { response, data } = await sendRawRequest(config, body, timeoutMs);
 
-    // Graceful fallback if a third-party OpenAI-compatible gateway rejects reasoning/thinking options
+    // Fallback 1: drop json_schema response_format if gateway/model rejects enum schema
+    if (!response.ok && (response.status === 400 || response.status === 422) && body.response_format) {
+        body = buildRequestPayload(config, messages, {
+            reasoningModeOverride,
+            includeReasoningOptions: true,
+            useResponseSchema: false
+        });
+        ({ response, data } = await sendRawRequest(config, body, timeoutMs));
+    }
+
+    // Fallback 2: drop reasoning/thinking options if gateway rejects them
     if (
         !response.ok
-        && response.status === 400
+        && (response.status === 400 || response.status === 422)
         && (
             body.reasoning_effort !== undefined
             || body.thinking !== undefined
@@ -340,7 +390,10 @@ async function postChatCompletion(config, messages, { timeoutMs = 90000, reasoni
     ) {
         const detail = String(data?.error?.message || data?.message || "");
         if (/reasoning|thinking|budget|unknown|unrecognized|extra|invalid/i.test(detail)) {
-            const fallbackBody = buildRequestPayload(config, messages, { includeReasoningOptions: false });
+            const fallbackBody = buildRequestPayload(config, messages, {
+                includeReasoningOptions: false,
+                useResponseSchema: false
+            });
             ({ response, data } = await sendRawRequest(config, fallbackBody, timeoutMs));
         }
     }
@@ -426,14 +479,14 @@ export async function requestGuesses(description, config) {
             {
                 action: "guess",
                 description,
-                reasoningMode: config.reasoningMode || "off"
+                reasoningMode: config.reasoningMode || "low"
             },
             90000
         );
         return parseGuessResponse(content, description);
     }
     const messages = buildGuessMessages(description);
-    const content = await postChatCompletion(config, messages, { timeoutMs: 90000 });
+    const content = await postChatCompletion(config, messages, { timeoutMs: 90000, useResponseSchema: true });
     return parseGuessResponse(content, description);
 }
 

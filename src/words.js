@@ -232,7 +232,7 @@ function buildPromptPoolText() {
         const j = seed % (i + 1);
         [chars[i], chars[j]] = [chars[j], chars[i]];
     }
-    return chars.join("");
+    return chars.join(" ");
 }
 
 export const PROMPT_TARGET_POOL_TEXT = buildPromptPoolText();

@@ -166,11 +166,15 @@ test("REROLL_CONCEPT replaces target and decrements skips", () => {
     assert.notEqual(state.run.levels[0].id, oldId);
 });
 
-test("parseGuessResponse handles thinking tags, fences, pool priority, and forbids description chars", () => {
-    const raw = `<think>分析一下描述……可能是梦或影</think>\n\`\`\`json\n{"guesses": ["不", "梦", "影", "镜", "假", "空"]}\n\`\`\``;
+test("parseGuessResponse strips thinking/fences, strictly filters out-of-pool and description chars", () => {
+    const raw = `<think>分析一下描述……可能是梦或影</think>\n\`\`\`json\n{"guesses": ["不", "梦", "影", "镜", "假", "空", "钱", "伪"]}\n\`\`\``;
     const result = parseGuessResponse(raw, "人不动想不真事");
-    // "不" appears in description and is not in target pool; "假" is not in target pool (replaced by 伪)
-    assert.deepEqual(result, ["梦", "影", "镜", "空", "假"]);
+    // "不" is in description, "假"/"钱" are out-of-pool -> skipped; oversampled "伪" fills slot 5
+    assert.deepEqual(result, ["梦", "影", "镜", "空", "伪"]);
+
+    // When fewer than 5 valid pool chars exist, pad with "×" rather than out-of-pool chars
+    const shortRaw = `{"guesses": ["贪", "欲", "色", "钱", "酒"]}`;
+    assert.deepEqual(parseGuessResponse(shortRaw, "多欲"), ["贪", "酒", "×", "×", "×"]);
 
     const messages = buildGuessMessages("不能看的人");
     assert.equal(messages.length, 2);
@@ -202,9 +206,11 @@ test("buildRequestPayload sets reasoning controls cleanly and omits max_tokens",
         model: "XingChenAGI/Xing4.1-Preview",
         reasoningMode: "low"
     };
-    const sfLow = buildRequestPayload(sfCfg, [{ role: "user", content: "hi" }]);
+    const sfLow = buildRequestPayload(sfCfg, [{ role: "user", content: "hi" }], { useResponseSchema: true });
     assert.equal(sfLow.enable_thinking, true);
-    assert.equal(sfLow.thinking_budget, 1024);
+    assert.equal(sfLow.thinking_budget, 256);
+    assert.equal(sfLow.response_format.type, "json_schema");
+    assert.equal(sfLow.response_format.json_schema.schema.properties.guesses.items.enum.length, 314);
 
     const sfOff = buildRequestPayload({ ...sfCfg, reasoningMode: "off" }, [{ role: "user", content: "hi" }]);
     assert.equal(sfOff.enable_thinking, false);
