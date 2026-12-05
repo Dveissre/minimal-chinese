@@ -2,4 +2,4 @@
 // 留空时默认使用自定义 API Key（BYOK）模式
 export const DEFAULT_PROXY_URL = "https://minimal-chinese-proxy.fukurei.workers.dev";
 
-export const DEFAULT_PROXY_MODEL = "XingChenAGI/Xing4.1-Preview";
+export const DEFAULT_PROXY_MODEL = "deepseek-flash";

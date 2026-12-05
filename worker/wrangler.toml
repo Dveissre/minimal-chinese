@@ -3,6 +3,5 @@ main = "index.js"
 compatibility_date = "2026-01-01"
 
 [vars]
-SILICONFLOW_MODEL = "XingChenAGI/Xing4.1-Preview"
-# 上线后建议改为你的 GitHub Pages 域名，例如 "https://你的用户名.github.io"（多个用英文逗号分隔）
-ALLOWED_ORIGINS = "*"
+DEEPSEEK_MODEL = "deepseek-flash"
+ALLOWED_ORIGINS = "https://dveissre.github.io"

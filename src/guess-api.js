@@ -25,22 +25,14 @@ export const REASONING_MODES = Object.freeze([
 export const API_PRESETS = Object.freeze([
     {
         id: "builtin",
-        name: "默认免费通道（Xing4.1-Preview）",
+        name: "默认通道（DeepSeek Flash）",
         endpoint: DEFAULT_PROXY_URL,
         model: DEFAULT_PROXY_MODEL,
         defaultReasoningMode: "low",
         requiresApiKey: false,
         hint: HAS_BUILTIN_PROXY
-            ? "开箱即玩，无需填写 API Key（通过硅基流动限时免费通道转发）。"
+            ? "开箱即玩，无需填写 API Key（默认使用 DeepSeek Flash）。"
             : "尚未填入代理地址：请先部署 worker/index.js 并将地址写入 src/config.js。"
-    },
-    {
-        id: "siliconflow",
-        name: "硅基流动 SiliconFlow",
-        endpoint: "https://api.siliconflow.cn/v1/chat/completions",
-        model: DEFAULT_PROXY_MODEL,
-        requiresApiKey: true,
-        hint: "国内节点稳定，默认使用限时免费的 XingChenAGI/Xing4.1-Preview（需填写自己的 Key）。"
     },
     {
         id: "deepseek",
@@ -49,6 +41,14 @@ export const API_PRESETS = Object.freeze([
         model: "deepseek-flash",
         requiresApiKey: true,
         hint: "中文直觉极佳、支持浏览器直连（CORS），默认使用 deepseek-flash。"
+    },
+    {
+        id: "siliconflow",
+        name: "硅基流动 SiliconFlow",
+        endpoint: "https://api.siliconflow.cn/v1/chat/completions",
+        model: "XingChenAGI/Xing4.1-Preview",
+        requiresApiKey: true,
+        hint: "国内节点稳定，兼容多款开源模型（需填写自己的 Key）。"
     },
     {
         id: "gemini",
@@ -159,7 +159,7 @@ const TARGET_POOL_CHARS = Array.from(PROMPT_TARGET_POOL_TEXT.replace(/\s+/g, "")
 
 const SYSTEM_PROMPT = [
     "你是中文猜字AI。根据简短单字描述，凭直觉快速从下方候选字池选出最可能的6到8个不同单字，按把握从高到低排序。",
-    "要求：以语义为主（兼顾明显拆字/词组联想）；所选字须全在字池内且不含描述中已出现的字；仅输出JSON：{\"guesses\":[\"字1\",\"字2\",...]}",
+    "要求：以语义为主（兼顾明显拆字/词组联想）；简短思考，切勿逐字遍历字池；所选字须全在字池内且不含描述中已出现的字；仅输出JSON：{\"guesses\":[\"字1\",\"字2\",...]}",
     "字池：",
     PROMPT_TARGET_POOL_TEXT
 ].join("\n");
