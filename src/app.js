@@ -25,14 +25,23 @@ import {
     testApiConnection
 } from "./guess-api.js";
 import {
+    CHALLENGE_LEVEL_CATALOG,
+    LEVEL_CATALOG,
     PENALTY_CATALOG,
     REWARD_CATALOG,
     WORD_CATEGORIES,
+    WORD_PACK_CATALOG,
     WORDS_BY_ID,
     getUnlockedPackWords,
     getWordPack
 } from "./words.js";
-import { canvasToPngBlob, renderSummaryPoster } from "./share-image.js";
+import {
+    canvasToPngBlob,
+    renderHostSnapshotPoster,
+    renderResultPoster,
+    renderShopOfferPoster,
+    renderSummaryPoster
+} from "./share-image.js";
 
 let state = INITIAL_STATE;
 let metaState = loadMetaState();
@@ -40,6 +49,9 @@ let apiConfig = loadApiConfig();
 let draggedDraftIndex = null;
 let renderedLexiconKey = null;
 let currentSharePoster = null;
+let currentResultSharePayload = null;
+let hostConcealTarget = false;
+let activeHostTab = "target";
 
 const EVENT_PHASES = new Set(["reward", "word-pack-shop", "penalty", "word-loss", "finale-intro"]);
 const CHALLENGE_SETUP_SET = new Set(CHALLENGE_SETUP_PHASES);
@@ -59,11 +71,17 @@ function cacheElements() {
         "game-screen",
         "level-label",
         "abandon-run-btn",
+        "host-toolbar",
+        "host-copy-target-btn",
+        "host-conceal-btn",
+        "host-snapshot-btn",
+        "open-host-panel-btn",
         "health-value",
         "skips-value",
         "bandwidth-value",
         "run-progress",
         "encounter-section",
+        "target-tile",
         "target-concept",
         "target-gloss",
         "rule-summary",
@@ -85,6 +103,7 @@ function cacheElements() {
         "word-pack-panel",
         "word-pack-options",
         "word-pack-message",
+        "host-shop-snapshot-btn",
         "leave-word-pack-btn",
         "penalty-panel",
         "penalty-options",
@@ -95,9 +114,11 @@ function cacheElements() {
         "enter-finale-btn",
         "difficulty-overlay",
         "difficulty-modal-card",
+        "difficulty-grid",
         "close-difficulty-btn",
         "choose-normal-btn",
         "choose-challenge-btn",
+        "choose-host-btn",
         "challenge-lock-note",
         "challenge-overlay",
         "challenge-modal-card",
@@ -136,17 +157,66 @@ function cacheElements() {
         "restart-game-btn",
         "summary-rows",
         "share-overlay",
+        "share-title",
         "close-share-btn",
         "share-preview-img",
+        "share-reveal-wrap",
+        "share-reveal-answer",
         "share-feedback",
         "copy-share-btn",
         "download-share-btn",
+        "host-judge-overlay",
+        "close-host-judge-btn",
+        "host-judge-form",
+        "host-judge-clue",
+        "host-judge-target-note",
+        "host-guess-0",
+        "host-guess-1",
+        "host-guess-2",
+        "host-guess-3",
+        "host-guess-4",
+        "host-waive-bandwidth",
+        "host-judge-ai-btn",
+        "host-judge-hit-btn",
+        "host-judge-submit-btn",
+        "host-panel-overlay",
+        "close-host-panel-btn",
+        "host-tab-target",
+        "host-tab-stats",
+        "host-tab-packs",
+        "host-tab-disabled",
+        "host-pane-target",
+        "host-pane-stats",
+        "host-pane-packs",
+        "host-pane-disabled",
+        "host-pool-select",
+        "host-target-search",
+        "host-random-target-btn",
+        "host-panel-copy-target-btn",
+        "host-custom-char",
+        "host-custom-gloss",
+        "host-set-custom-btn",
+        "host-target-grid",
+        "host-stat-health",
+        "host-stat-skips",
+        "host-stat-bandwidth",
+        "host-stat-levels",
+        "host-constraint-repeat",
+        "host-constraint-rank",
+        "host-apply-stats-btn",
+        "host-skip-level-btn",
+        "host-finish-run-btn",
+        "host-packs-grid",
+        "host-disabled-summary",
+        "host-clear-disabled-btn",
+        "host-disabled-grid",
         "result-overlay",
         "result-panel",
         "result-subtitle",
         "result-title",
         "result-detail",
         "result-guesses",
+        "result-snapshot-btn",
         "result-action-btn",
         "settings-overlay",
         "close-settings-btn",
@@ -164,7 +234,9 @@ function cacheElements() {
         "test-api-btn",
         "save-api-btn",
         "rules-overlay",
-        "close-rules-btn"
+        "close-rules-btn",
+        "rules-dev-trigger",
+        "rules-dev-status"
     ].forEach((id) => {
         el[id] = document.getElementById(id);
     });
@@ -218,14 +290,21 @@ function updateModalBodyClass() {
         || !el["challenge-overlay"].hidden
         || !el["settings-overlay"].hidden
         || !el["share-overlay"].hidden
+        || !el["host-judge-overlay"].hidden
+        || !el["host-panel-overlay"].hidden
         || !el["rules-overlay"].hidden;
     document.body.classList.toggle("modal-open", anyOpen);
 }
 
 function openDifficultyModal() {
     const unlocked = Boolean(metaState.challengeUnlocked);
+    const devMode = Boolean(metaState.devMode);
     el["choose-challenge-btn"].disabled = !unlocked;
     el["challenge-lock-note"].hidden = unlocked;
+    el["choose-host-btn"].hidden = !devMode;
+    el["difficulty-grid"].classList.toggle("choice-grid-3", devMode);
+    el["difficulty-grid"].classList.toggle("choice-grid-2", !devMode);
+    el["difficulty-modal-card"].classList.toggle("has-dev-mode", devMode);
     el["difficulty-overlay"].hidden = false;
     updateModalBodyClass();
     el["difficulty-modal-card"].focus();
@@ -247,12 +326,15 @@ function renderStartScreen() {
     const saved = loadSavedGameState();
     if (saved) {
         const isChallenge = saved.run?.mode === "challenge";
+        const isHost = saved.run?.mode === "host";
         const isMidSwap = saved.phase === "challenge-swap-pick" || saved.phase === "challenge-swap-reveal";
         const levelNum = (saved.run?.levelIndex || 0) + 1;
         if (isMidSwap) {
             el["resume-game-btn"].textContent = "继续对局（挑战 · 取舍）";
         } else if (isChallenge) {
             el["resume-game-btn"].textContent = `继续对局（挑战 · 第 ${levelNum} / ${saved.run.levels.length} 关）`;
+        } else if (isHost) {
+            el["resume-game-btn"].textContent = `继续对局（主持 · 第 ${levelNum} / ${saved.run.levels.length} 关）`;
         } else {
             el["resume-game-btn"].textContent = `继续对局（第 ${levelNum} / ${saved.run.levels.length} 关）`;
         }
@@ -273,10 +355,13 @@ function renderRunHeader() {
     if (!run) return;
     const levelNumber = run.levelIndex + 1;
     const isChallenge = run.mode === "challenge";
+    const isHost = run.mode === "host";
     const isFinale = isChallenge && run.levelIndex >= 10;
-    const modePrefix = isChallenge ? (isFinale ? "挑战 · 终局 · " : "挑战 · ") : "";
+    const modePrefix = isChallenge ? (isFinale ? "挑战 · 终局 · " : "挑战 · ") : (isHost ? "主持 · " : "");
 
     el["level-label"].textContent = `${modePrefix}第 ${String(levelNumber).padStart(2, "0")} / ${run.levels.length} 关`;
+    el["host-toolbar"].hidden = !isHost;
+    el["host-conceal-btn"].textContent = hostConcealTarget ? "显示目标" : "遮挡目标";
     el["health-value"].textContent = String(run.health);
     el["health-value"].classList.toggle("is-low", run.health <= 1);
     el["skips-value"].textContent = String(run.skips);
@@ -284,7 +369,8 @@ function renderRunHeader() {
     el["bandwidth-value"].textContent = `${run.bandwidth} 字`;
     el["bandwidth-value"].classList.toggle("is-low", run.bandwidth <= 12);
 
-    el["run-progress"].classList.toggle("is-challenge", isChallenge);
+    el["run-progress"].classList.toggle("is-challenge", run.levels.length > 10);
+    el["run-progress"].style.gridTemplateColumns = `repeat(${run.levels.length}, 1fr)`;
     el["run-progress"].replaceChildren();
     run.progress.forEach((status, index) => {
         const li = document.createElement("li");
@@ -305,13 +391,25 @@ function renderTargetAndConstraints() {
     const level = currentLevel();
     if (!run || !level) return;
 
-    el["target-concept"].textContent = level.concept;
-    if (level.gloss) {
-        el["target-gloss"].textContent = level.gloss;
+    const isHost = run.mode === "host";
+    const conceal = isHost && hostConcealTarget;
+    el["target-tile"].classList.toggle("is-host-clickable", isHost);
+    el["target-tile"].classList.toggle("is-concealed", conceal);
+    el["target-tile"].title = isHost ? "点击切换遮挡/显示目标字" : "";
+
+    if (conceal) {
+        el["target-concept"].textContent = "？";
+        el["target-gloss"].textContent = "hidden";
         el["target-gloss"].hidden = false;
     } else {
-        el["target-gloss"].textContent = "";
-        el["target-gloss"].hidden = true;
+        el["target-concept"].textContent = level.concept;
+        if (level.gloss) {
+            el["target-gloss"].textContent = level.gloss;
+            el["target-gloss"].hidden = false;
+        } else {
+            el["target-gloss"].textContent = "";
+            el["target-gloss"].hidden = true;
+        }
     }
 
     const { disabledWordIds, maxWordUses, maxGuessRank } = run.constraints;
@@ -437,7 +535,14 @@ function renderComposer() {
     el["clear-btn"].disabled = isEvaluating || draft.length === 0;
     el["skip-btn"].disabled = isEvaluating || run.skips <= 0;
     el["skip-btn"].textContent = `换题（${run.skips}）`;
-    el["submit-btn"].disabled = isEvaluating || draft.length === 0 || draft.length > run.bandwidth;
+    const isHost = run.mode === "host";
+    const submitLabel = el["submit-btn"].querySelector(".btn-label");
+    if (submitLabel) {
+        submitLabel.textContent = isHost ? "录入猜测" : "发送给 AI";
+    }
+    el["submit-btn"].disabled = isHost
+        ? isEvaluating
+        : (isEvaluating || draft.length === 0 || draft.length > run.bandwidth);
 }
 
 function createLexiconTile(word) {
@@ -595,6 +700,7 @@ function renderWordPackPanel() {
     const run = state.run;
     if (!run || state.phase !== "word-pack-shop") return;
     const offers = state.exchange?.offers || [];
+    el["host-shop-snapshot-btn"].hidden = run.mode !== "host";
     el["word-pack-options"].replaceChildren();
     el["word-pack-message"].textContent = state.error || "";
 
@@ -955,6 +1061,8 @@ function renderSummaryScreen() {
     ];
     if (run.mode === "challenge") {
         metaParts.unshift("挑战");
+    } else if (run.mode === "host") {
+        metaParts.unshift("主持");
     }
     el["summary-copy"].replaceChildren(document.createTextNode(metaParts.join(" · ")));
     if (isVictory && run.justUnlockedChallenge) {
@@ -1054,10 +1162,13 @@ function render() {
     renderChallengeSetupOverlay();
     renderEventOverlay();
     renderResultModal();
+    if (!el["host-panel-overlay"].hidden) {
+        renderHostPanelContent();
+    }
     updateModalBodyClass();
 }
 
-async function handleSubmit() {
+async function submitToAi() {
     if (state.phase !== "compose") return;
     if (!isApiConfigured(apiConfig)) {
         openSettingsModal("请先配置 AI 接口（填写自己的 API Key，或在 src/config.js 中填入默认免费代理地址）。");
@@ -1067,13 +1178,185 @@ async function handleSubmit() {
     const description = draftText();
     if (!description) return;
 
+    const aiMode = state.run?.mode === "host"
+        ? (state.run.hostPoolMode || "normal")
+        : (state.run?.mode || "normal");
     dispatch({ type: "SUBMIT_STARTED" });
     try {
-        const guesses = await requestGuesses(description, apiConfig, { mode: state.run?.mode || "normal" });
+        const guesses = await requestGuesses(description, apiConfig, { mode: aiMode });
         dispatch({ type: "EVALUATION_RECEIVED", guesses });
     } catch (error) {
         dispatch({ type: "SUBMIT_FAILED", message: error?.message || "AI 猜词失败，请重试。" });
     }
+}
+
+async function handleSubmit() {
+    if (state.phase !== "compose") return;
+    if (state.run?.mode === "host") {
+        openHostJudgeModal();
+        return;
+    }
+    await submitToAi();
+}
+
+/* Host Mode Modals */
+function hostGuessInputs() {
+    return [
+        el["host-guess-0"],
+        el["host-guess-1"],
+        el["host-guess-2"],
+        el["host-guess-3"],
+        el["host-guess-4"]
+    ];
+}
+
+function openHostJudgeModal() {
+    const run = state.run;
+    const level = currentLevel();
+    if (!run || !level || run.mode !== "host") return;
+
+    const clue = draftText();
+    el["host-judge-clue"].textContent = clue ? `${clue}（${state.encounter.draft.length} 字）` : "（空）";
+    el["host-judge-target-note"].textContent = hostConcealTarget
+        ? "目标已遮挡"
+        : `目标：${level.concept}${level.gloss ? ` (${level.gloss})` : ""}`;
+    hostGuessInputs().forEach((input) => {
+        input.value = "";
+    });
+    el["host-waive-bandwidth"].checked = false;
+    el["host-judge-ai-btn"].hidden = !isApiConfigured(apiConfig) || !clue;
+    el["host-judge-overlay"].hidden = false;
+    updateModalBodyClass();
+    el["host-guess-0"].focus();
+}
+
+function closeHostJudgeModal() {
+    el["host-judge-overlay"].hidden = true;
+    updateModalBodyClass();
+}
+
+function openHostPanel(tab = activeHostTab) {
+    if (state.run?.mode !== "host") return;
+    activeHostTab = tab;
+    el["host-panel-overlay"].hidden = false;
+    renderHostPanelContent();
+    updateModalBodyClass();
+}
+
+function closeHostPanel() {
+    el["host-panel-overlay"].hidden = true;
+    updateModalBodyClass();
+}
+
+function renderHostPanelContent() {
+    const run = state.run;
+    if (!run || run.mode !== "host") return;
+
+    const tabs = ["target", "stats", "packs", "disabled"];
+    tabs.forEach((tab) => {
+        el[`host-tab-${tab}`].classList.toggle("is-active", activeHostTab === tab);
+        el[`host-pane-${tab}`].hidden = activeHostTab !== tab;
+    });
+
+    if (activeHostTab === "target") {
+        el["host-pool-select"].value = run.hostPoolMode || "normal";
+        renderHostTargetGrid();
+    } else if (activeHostTab === "stats") {
+        el["host-stat-health"].value = String(run.health);
+        el["host-stat-skips"].value = String(run.skips);
+        el["host-stat-bandwidth"].value = String(run.bandwidth);
+        el["host-stat-levels"].value = String(run.levels.length);
+        el["host-stat-levels"].min = String(Math.max(1, run.cleared + 1));
+        el["host-constraint-repeat"].value = run.constraints.maxWordUses ? String(run.constraints.maxWordUses) : "";
+        el["host-constraint-rank"].value = String(run.constraints.maxGuessRank || 5);
+    } else if (activeHostTab === "packs") {
+        const owned = new Set(run.ownedPackIds);
+        el["host-packs-grid"].replaceChildren();
+        WORD_PACK_CATALOG.forEach((pack) => {
+            const isOwned = owned.has(pack.id);
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `host-pack-card${isOwned ? " is-owned" : ""}`;
+            const head = document.createElement("div");
+            head.className = "host-pack-head";
+            const nameSpan = document.createElement("span");
+            nameSpan.textContent = pack.name;
+            const statusSpan = document.createElement("span");
+            statusSpan.textContent = isOwned ? "已启用" : "+";
+            head.append(nameSpan, statusSpan);
+            const chars = document.createElement("div");
+            chars.className = "host-pack-chars";
+            chars.textContent = pack.words.map((w) => w.text).join("");
+            btn.append(head, chars);
+            btn.addEventListener("click", () => {
+                renderedLexiconKey = null;
+                dispatch({ type: "HOST_TOGGLE_PACK", packId: pack.id });
+            });
+            el["host-packs-grid"].appendChild(btn);
+        });
+    } else if (activeHostTab === "disabled") {
+        const disabledSet = new Set(run.constraints.disabledWordIds);
+        el["host-disabled-summary"].textContent = `当前已禁用 ${disabledSet.size} 字（点击下方单字切换禁用状态）`;
+        el["host-disabled-grid"].replaceChildren();
+        const allAvailable = [
+            ...WORD_CATEGORIES.flatMap((c) => c.words),
+            ...getUnlockedPackWords(run.ownedPackIds)
+        ];
+        allAvailable.forEach((word) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = `host-disabled-tile${disabledSet.has(word.id) ? " is-disabled" : ""}`;
+            btn.textContent = word.text;
+            btn.addEventListener("click", () => {
+                dispatch({ type: "HOST_SET_CONSTRAINTS", toggleDisabledWordId: word.id });
+            });
+            el["host-disabled-grid"].appendChild(btn);
+        });
+    }
+}
+
+function renderHostTargetGrid() {
+    const query = el["host-target-search"].value.trim().toLowerCase();
+    const currentConcept = currentLevel()?.concept || "";
+    const catalog = (state.run?.hostPoolMode || "normal") === "challenge"
+        ? CHALLENGE_LEVEL_CATALOG
+        : LEVEL_CATALOG;
+    const filtered = catalog.filter((item) => {
+        if (!query) return true;
+        return item.concept.includes(query) || item.gloss.toLowerCase().includes(query);
+    });
+    el["host-target-grid"].replaceChildren();
+    filtered.forEach((item) => {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = `host-target-item${item.concept === currentConcept ? " is-current" : ""}`;
+        const ch = document.createElement("span");
+        ch.className = "host-target-item-char";
+        ch.textContent = item.concept;
+        const gl = document.createElement("span");
+        gl.className = "host-target-item-gloss";
+        gl.textContent = item.gloss;
+        btn.append(ch, gl);
+        btn.addEventListener("click", () => {
+            dispatch({ type: "HOST_SET_TARGET", concept: item.concept, gloss: item.gloss });
+            closeHostPanel();
+        });
+        el["host-target-grid"].appendChild(btn);
+    });
+}
+
+function openSharePosterModal(poster, title, { showRevealToggle = false, revealChecked = true } = {}) {
+    currentSharePoster = poster;
+    el["share-title"].textContent = title;
+    el["share-preview-img"].src = poster.dataUrl;
+    el["share-reveal-wrap"].hidden = !showRevealToggle;
+    el["share-reveal-answer"].checked = Boolean(revealChecked);
+    const canCopy = Boolean(navigator.clipboard?.write && typeof window.ClipboardItem === "function");
+    el["copy-share-btn"].hidden = !canCopy;
+    el["share-feedback"].classList.remove("is-success", "is-error");
+    el["share-feedback"].textContent = "移动端可长按图片保存";
+    el["share-overlay"].hidden = false;
+    updateModalBodyClass();
 }
 
 /* Settings Modal */
@@ -1172,6 +1455,7 @@ function bindEvents() {
 
     el["choose-normal-btn"].addEventListener("click", () => {
         closeDifficultyModal();
+        hostConcealTarget = false;
         renderedLexiconKey = null;
         clearSavedGameState();
         dispatch({ type: "START_RUN", mode: "normal" });
@@ -1180,7 +1464,17 @@ function bindEvents() {
     el["choose-challenge-btn"].addEventListener("click", () => {
         if (!metaState.challengeUnlocked) return;
         closeDifficultyModal();
+        hostConcealTarget = false;
         dispatch({ type: "START_CHALLENGE_SETUP", fromAbandon: false }, { persist: false });
+    });
+
+    el["choose-host-btn"].addEventListener("click", () => {
+        if (!metaState.devMode) return;
+        closeDifficultyModal();
+        hostConcealTarget = false;
+        renderedLexiconKey = null;
+        clearSavedGameState();
+        dispatch({ type: "START_RUN", mode: "host" });
     });
 
     el["cancel-challenge-setup-btn"].addEventListener("click", () => {
@@ -1224,20 +1518,261 @@ function bindEvents() {
     el["abandon-run-btn"].addEventListener("click", () => {
         if (window.confirm("确定放弃当前进度并开启全新一局吗？")) {
             const currentMode = state.run?.mode || "normal";
+            hostConcealTarget = false;
             renderedLexiconKey = null;
             clearSavedGameState();
             if (currentMode === "challenge") {
                 dispatch({ type: "START_CHALLENGE_SETUP", fromAbandon: true }, { persist: false });
             } else {
-                dispatch({ type: "START_RUN", mode: "normal" });
+                dispatch({ type: "START_RUN", mode: currentMode });
             }
         }
+    });
+
+    // Host toolbar & target conceal
+    const toggleHostConceal = () => {
+        if (state.run?.mode !== "host") return;
+        hostConcealTarget = !hostConcealTarget;
+        renderRunHeader();
+        renderTargetAndConstraints();
+    };
+    el["host-conceal-btn"].addEventListener("click", toggleHostConceal);
+    el["target-tile"].addEventListener("click", toggleHostConceal);
+
+    const copyHostTargetText = async (triggerBtn) => {
+        const run = state.run;
+        const level = currentLevel();
+        if (!run || !level || run.mode !== "host") return;
+        const num = String(run.levelIndex + 1).padStart(2, "0");
+        const glossPart = level.gloss ? `（${level.gloss}）` : "";
+        const text = `【第 ${num} 关目标字】${level.concept}${glossPart}`;
+        const prevLabel = triggerBtn.textContent;
+        try {
+            await navigator.clipboard.writeText(text);
+            triggerBtn.textContent = "已复制";
+        } catch {
+            window.prompt("复制下方目标字私聊给描述位：", text);
+            return;
+        }
+        setTimeout(() => {
+            triggerBtn.textContent = prevLabel;
+        }, 1200);
+    };
+    el["host-copy-target-btn"].addEventListener("click", () => copyHostTargetText(el["host-copy-target-btn"]));
+    el["host-panel-copy-target-btn"].addEventListener("click", () => copyHostTargetText(el["host-panel-copy-target-btn"]));
+
+    el["host-shop-snapshot-btn"].addEventListener("click", async () => {
+        const run = state.run;
+        if (!run || run.mode !== "host" || state.phase !== "word-pack-shop") return;
+        const offers = (state.exchange?.offers || [])
+            .map((offer) => {
+                const pack = getWordPack(offer.packId);
+                if (!pack) return null;
+                const cost = getWordPackCost(run, offer.resource);
+                return {
+                    pack,
+                    costLabel: formatCostLabel(offer.resource, cost),
+                    affordable: canAffordWordPack(run, offer.resource)
+                };
+            })
+            .filter(Boolean);
+        el["host-shop-snapshot-btn"].disabled = true;
+        try {
+            const poster = await renderShopOfferPoster({ run, offers });
+            openSharePosterModal(poster, "交易选项图");
+        } finally {
+            el["host-shop-snapshot-btn"].disabled = false;
+        }
+    });
+
+    el["open-host-panel-btn"].addEventListener("click", () => openHostPanel());
+    el["host-snapshot-btn"].addEventListener("click", async () => {
+        const run = state.run;
+        if (!run || run.mode !== "host") return;
+        el["host-snapshot-btn"].disabled = true;
+        try {
+            const draftChars = (state.encounter?.draft || []).map((id) => WORDS_BY_ID.get(id)?.text || "");
+            const lexiconGroups = [
+                ...WORD_CATEGORIES.map((category) => ({
+                    name: category.name,
+                    isPack: false,
+                    words: category.words
+                })),
+                ...run.ownedPackIds
+                    .map((id) => getWordPack(id))
+                    .filter(Boolean)
+                    .map((pack) => ({
+                        name: pack.name,
+                        isPack: true,
+                        words: pack.words
+                    }))
+            ];
+            const poster = await renderHostSnapshotPoster({
+                run,
+                draftChars,
+                latestGuesses: state.encounter?.latestGuesses || [],
+                lexiconGroups,
+                disabledWordIds: run.constraints.disabledWordIds
+            });
+            openSharePosterModal(poster, "状态图（已隐藏目标字）");
+        } finally {
+            el["host-snapshot-btn"].disabled = false;
+        }
+    });
+
+    // Host Manual Judge Modal
+    el["close-host-judge-btn"].addEventListener("click", closeHostJudgeModal);
+    el["host-judge-overlay"].addEventListener("click", (event) => {
+        if (event.target === el["host-judge-overlay"]) closeHostJudgeModal();
+    });
+    const guessInputs = hostGuessInputs();
+    guessInputs.forEach((input, idx) => {
+        let isComposing = false;
+        const commitValue = () => {
+            const raw = input.value.replace(/\s+/g, "");
+            if (!raw) return;
+            // Do not hijack focus if user is still typing ASCII pinyin letters
+            if (/^[a-zA-Z0-9']+$/u.test(raw)) return;
+            const chars = Array.from(raw);
+            if (chars.length > 1) {
+                chars.slice(0, 5 - idx).forEach((ch, offset) => {
+                    guessInputs[idx + offset].value = ch;
+                });
+                const nextIdx = Math.min(4, idx + chars.length);
+                guessInputs[nextIdx].focus();
+            } else if (chars.length === 1 && idx < 4) {
+                guessInputs[idx + 1].focus();
+            }
+        };
+        input.addEventListener("compositionstart", () => {
+            isComposing = true;
+        });
+        input.addEventListener("compositionend", () => {
+            isComposing = false;
+            commitValue();
+        });
+        input.addEventListener("input", (event) => {
+            if (isComposing || event.isComposing) return;
+            commitValue();
+        });
+        input.addEventListener("keydown", (event) => {
+            if (isComposing || event.isComposing) return;
+            if (event.key === "Backspace" && !input.value && idx > 0) {
+                guessInputs[idx - 1].focus();
+            }
+        });
+    });
+    el["host-judge-form"].addEventListener("submit", (event) => {
+        event.preventDefault();
+        const guesses = guessInputs.map((inp) => inp.value.trim());
+        const waiveBandwidth = el["host-waive-bandwidth"].checked;
+        closeHostJudgeModal();
+        dispatch({ type: "HOST_MANUAL_EVALUATE", guesses, waiveBandwidth });
+    });
+    el["host-judge-hit-btn"].addEventListener("click", () => {
+        const level = currentLevel();
+        if (!level) return;
+        const guesses = [level.concept, "×", "×", "×", "×"];
+        const waiveBandwidth = el["host-waive-bandwidth"].checked;
+        closeHostJudgeModal();
+        dispatch({ type: "HOST_MANUAL_EVALUATE", guesses, waiveBandwidth });
+    });
+    el["host-judge-ai-btn"].addEventListener("click", () => {
+        closeHostJudgeModal();
+        submitToAi();
+    });
+
+    // Host Control Panel Modal
+    el["close-host-panel-btn"].addEventListener("click", closeHostPanel);
+    el["host-panel-overlay"].addEventListener("click", (event) => {
+        if (event.target === el["host-panel-overlay"]) closeHostPanel();
+    });
+    ["target", "stats", "packs", "disabled"].forEach((tab) => {
+        el[`host-tab-${tab}`].addEventListener("click", () => {
+            activeHostTab = tab;
+            renderHostPanelContent();
+        });
+    });
+    el["host-pool-select"].addEventListener("change", () => {
+        dispatch({ type: "HOST_SET_POOL_MODE", poolMode: el["host-pool-select"].value });
+    });
+    el["host-target-search"].addEventListener("input", renderHostTargetGrid);
+    el["host-random-target-btn"].addEventListener("click", () => {
+        dispatch({ type: "HOST_RANDOM_TARGET" });
+    });
+    el["host-set-custom-btn"].addEventListener("click", () => {
+        const rawChar = Array.from(el["host-custom-char"].value.trim())[0] || "";
+        if (!rawChar) return;
+        const gloss = el["host-custom-gloss"].value.trim();
+        el["host-custom-char"].value = "";
+        el["host-custom-gloss"].value = "";
+        dispatch({ type: "HOST_SET_TARGET", concept: rawChar, gloss });
+        closeHostPanel();
+    });
+    el["host-apply-stats-btn"].addEventListener("click", () => {
+        dispatch({
+            type: "HOST_UPDATE_RESOURCES",
+            health: el["host-stat-health"].value,
+            skips: el["host-stat-skips"].value,
+            bandwidth: el["host-stat-bandwidth"].value,
+            levelCount: el["host-stat-levels"].value
+        });
+        dispatch({
+            type: "HOST_SET_CONSTRAINTS",
+            maxWordUses: el["host-constraint-repeat"].value ? Number(el["host-constraint-repeat"].value) : null,
+            maxGuessRank: Number(el["host-constraint-rank"].value) || 5
+        });
+        closeHostPanel();
+    });
+    el["host-skip-level-btn"].addEventListener("click", () => {
+        closeHostPanel();
+        dispatch({ type: "HOST_SKIP_TO_NEXT" });
+    });
+    el["host-finish-run-btn"].addEventListener("click", () => {
+        closeHostPanel();
+        dispatch({ type: "HOST_FINISH_RUN" });
+    });
+    el["host-clear-disabled-btn"].addEventListener("click", () => {
+        dispatch({ type: "HOST_SET_CONSTRAINTS", clearDisabled: true });
     });
 
     el["clear-btn"].addEventListener("click", () => dispatch({ type: "CLEAR_DRAFT" }));
     el["skip-btn"].addEventListener("click", () => dispatch({ type: "REROLL_CONCEPT" }));
     el["submit-btn"].addEventListener("click", handleSubmit);
     el["leave-word-pack-btn"].addEventListener("click", () => dispatch({ type: "LEAVE_WORD_PACK_SHOP" }));
+    el["result-snapshot-btn"].addEventListener("click", async () => {
+        const run = state.run;
+        const level = currentLevel();
+        const result = state.result;
+        if (!run || !level || !result) return;
+        const draftChars = (state.encounter?.draft || []).map((id) => WORDS_BY_ID.get(id)?.text || "");
+        const canToggleAnswer = result.status !== "success" && !result.matchedGuess;
+        currentResultSharePayload = { run, level, draftChars, result };
+        el["result-snapshot-btn"].disabled = true;
+        try {
+            const poster = await renderResultPoster({
+                ...currentResultSharePayload,
+                revealAnswer: canToggleAnswer
+            });
+            openSharePosterModal(poster, "猜测结果图", {
+                showRevealToggle: canToggleAnswer,
+                revealChecked: true
+            });
+        } finally {
+            el["result-snapshot-btn"].disabled = false;
+        }
+    });
+
+    el["share-reveal-answer"].addEventListener("change", async () => {
+        if (!currentResultSharePayload) return;
+        const poster = await renderResultPoster({
+            ...currentResultSharePayload,
+            revealAnswer: el["share-reveal-answer"].checked
+        });
+        currentSharePoster = poster;
+        el["share-preview-img"].src = poster.dataUrl;
+    });
+
     el["result-action-btn"].addEventListener("click", () => {
         dispatch({
             type: "CONTINUE_RESULT",
@@ -1263,14 +1798,8 @@ function bindEvents() {
         const { isVictory, rows } = getSummaryContext(run);
         el["share-summary-btn"].disabled = true;
         try {
-            currentSharePoster = await renderSummaryPoster({ run, isVictory, rows });
-            el["share-preview-img"].src = currentSharePoster.dataUrl;
-            const canCopy = Boolean(navigator.clipboard?.write && typeof window.ClipboardItem === "function");
-            el["copy-share-btn"].hidden = !canCopy;
-            el["share-feedback"].classList.remove("is-success", "is-error");
-            el["share-feedback"].textContent = "移动端可长按图片保存";
-            el["share-overlay"].hidden = false;
-            updateModalBodyClass();
+            const poster = await renderSummaryPoster({ run, isVictory, rows });
+            openSharePosterModal(poster, "结算图");
         } finally {
             el["share-summary-btn"].disabled = false;
         }
@@ -1363,15 +1892,44 @@ function bindEvents() {
         closeSettingsModal();
     });
 
-    // Rules Modal
+    // Rules Modal (+ hidden 3-click "我" developer mode toggle for Host Mode)
+    let rulesDevClicks = 0;
+    const renderRulesDevStatus = (message = "") => {
+        const active = Boolean(metaState.devMode);
+        if (message) {
+            el["rules-dev-status"].textContent = message;
+            el["rules-dev-status"].hidden = false;
+        } else if (active) {
+            el["rules-dev-status"].textContent = "开发者模式已开启 · 主持模式已开放";
+            el["rules-dev-status"].hidden = false;
+        } else {
+            el["rules-dev-status"].textContent = "";
+            el["rules-dev-status"].hidden = true;
+        }
+        el["rules-dev-status"].classList.toggle("is-active", active);
+        el["rules-dev-trigger"].classList.toggle("is-dev-flash", active);
+    };
     const openRules = () => {
+        rulesDevClicks = 0;
+        renderRulesDevStatus();
         el["rules-overlay"].hidden = false;
         updateModalBodyClass();
     };
     const closeRules = () => {
+        rulesDevClicks = 0;
         el["rules-overlay"].hidden = true;
         updateModalBodyClass();
     };
+    el["rules-dev-trigger"].addEventListener("click", () => {
+        rulesDevClicks += 1;
+        if (rulesDevClicks >= 3) {
+            rulesDevClicks = 0;
+            const nextDevMode = !metaState.devMode;
+            metaState = { ...metaState, devMode: nextDevMode };
+            saveMetaState(metaState);
+            renderRulesDevStatus(nextDevMode ? "已进入开发者模式 · 主持模式已开放" : "已退出开发者模式");
+        }
+    });
     el["open-rules-btn"].addEventListener("click", openRules);
     el["close-rules-btn"].addEventListener("click", closeRules);
     el["rules-overlay"].addEventListener("click", (event) => {
@@ -1383,6 +1941,8 @@ function bindEvents() {
         if (event.key === "Escape") {
             if (!el["settings-overlay"].hidden) closeSettingsModal();
             if (!el["share-overlay"].hidden) closeShareModal();
+            if (!el["host-judge-overlay"].hidden) closeHostJudgeModal();
+            if (!el["host-panel-overlay"].hidden) closeHostPanel();
             if (!el["rules-overlay"].hidden) closeRules();
             if (!el["difficulty-overlay"].hidden) closeDifficultyModal();
             if (!el["challenge-overlay"].hidden && state.phase === "challenge-allocate") {
@@ -1395,6 +1955,8 @@ function bindEvents() {
         if (
             !el["settings-overlay"].hidden
             || !el["share-overlay"].hidden
+            || !el["host-judge-overlay"].hidden
+            || !el["host-panel-overlay"].hidden
             || !el["rules-overlay"].hidden
             || !el["difficulty-overlay"].hidden
             || !el["challenge-overlay"].hidden

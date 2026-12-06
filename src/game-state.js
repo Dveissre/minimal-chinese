@@ -59,6 +59,7 @@ export function createRun(
     random = Math.random,
     {
         mode = "normal",
+        hostPoolMode = "normal",
         startingHealth = RUN_CONFIG.startingHealth,
         startingSkips = RUN_CONFIG.startingSkips,
         startingBandwidth = RUN_CONFIG.startingBandwidth,
@@ -66,14 +67,17 @@ export function createRun(
         ownedPackIds = []
     } = {}
 ) {
-    const runMode = mode === "challenge" ? "challenge" : "normal";
+    const runMode = mode === "challenge" ? "challenge" : (mode === "host" ? "host" : "normal");
+    const resolvedHostPool = hostPoolMode === "challenge" ? "challenge" : "normal";
+    const drawMode = runMode === "host" ? resolvedHostPool : runMode;
     const levels = createLevelSequence({
         randomize: RUN_CONFIG.randomizeLevels,
         random,
-        mode: runMode
+        mode: drawMode
     });
     return {
         mode: runMode,
+        hostPoolMode: runMode === "host" ? resolvedHostPool : null,
         levels,
         levelIndex: 0,
         health: startingHealth,
@@ -934,12 +938,13 @@ export function gameReducer(state, action) {
 
         case "REROLL_CONCEPT": {
             if (state.phase !== "compose" || state.run.skips <= 0) return state;
+            const drawMode = state.run.mode === "host" ? (state.run.hostPoolMode || "normal") : state.run.mode;
             const excludedConcepts = getUnlockedPackWords(state.run.ownedPackIds).map((word) => word.text);
             let seenLevelIds = state.run.seenLevelIds;
-            let replacementLevel = createReplacementLevel(seenLevelIds, random, excludedConcepts, state.run.mode);
+            let replacementLevel = createReplacementLevel(seenLevelIds, random, excludedConcepts, drawMode);
             if (!replacementLevel) {
                 seenLevelIds = state.run.levels.map((level) => level.id);
-                replacementLevel = createReplacementLevel(seenLevelIds, random, excludedConcepts, state.run.mode);
+                replacementLevel = createReplacementLevel(seenLevelIds, random, excludedConcepts, drawMode);
             }
             if (!replacementLevel) return state;
 
@@ -955,6 +960,326 @@ export function gameReducer(state, action) {
             return resetEncounter(state, run);
         }
 
+        case "HOST_SET_POOL_MODE": {
+            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            const hostPoolMode = action.poolMode === "challenge" ? "challenge" : "normal";
+            const { poolSet } = getTargetPool(hostPoolMode);
+            const forbidden = getUnlockedPackWords(state.run.ownedPackIds).map((w) => w.text);
+            const levels = [...state.run.levels];
+            const seenLevelIds = [...state.run.seenLevelIds];
+            for (let idx = state.run.levelIndex + 1; idx < levels.length; idx += 1) {
+                if (hostPoolMode === "normal" && !poolSet.has(levels[idx].concept)) {
+                    const replacement = createReplacementLevel(seenLevelIds, random, forbidden, "normal")
+                        || createReplacementLevel(levels.map((l) => l.id), random, forbidden, "normal");
+                    if (replacement) {
+                        levels[idx] = replacement;
+                        seenLevelIds.push(replacement.id);
+                    }
+                }
+            }
+            return {
+                ...state,
+                run: {
+                    ...state.run,
+                    hostPoolMode,
+                    levels,
+                    seenLevelIds
+                },
+                error: ""
+            };
+        }
+
+        case "HOST_SET_TARGET": {
+            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            const concept = String(action.concept || "").trim();
+            if (!concept) return state;
+            const { catalog } = getTargetPool("host");
+            const existing = catalog.find((item) => item.concept === concept);
+            const gloss = action.gloss !== undefined
+                ? String(action.gloss || "").trim()
+                : (existing?.gloss || "");
+            const nextLevel = {
+                id: existing?.id || `custom-${concept}`,
+                concept,
+                gloss,
+                acceptedAnswers: [concept],
+                custom: !existing
+            };
+            const levels = [...state.run.levels];
+            levels[state.run.levelIndex] = nextLevel;
+            const seenLevelIds = state.run.seenLevelIds.includes(nextLevel.id)
+                ? state.run.seenLevelIds
+                : [...state.run.seenLevelIds, nextLevel.id];
+            return resetEncounter(state, {
+                ...state.run,
+                levels,
+                seenLevelIds
+            });
+        }
+
+        case "HOST_RANDOM_TARGET": {
+            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            const drawMode = state.run.hostPoolMode || "normal";
+            const excludedConcepts = [
+                state.run.levels[state.run.levelIndex]?.concept,
+                ...getUnlockedPackWords(state.run.ownedPackIds).map((word) => word.text)
+            ].filter(Boolean);
+            let seenLevelIds = state.run.seenLevelIds;
+            let replacement = createReplacementLevel(seenLevelIds, random, excludedConcepts, drawMode);
+            if (!replacement) {
+                seenLevelIds = state.run.levels.map((level) => level.id);
+                replacement = createReplacementLevel(seenLevelIds, random, excludedConcepts, drawMode);
+            }
+            if (!replacement) return state;
+            const levels = [...state.run.levels];
+            levels[state.run.levelIndex] = replacement;
+            return resetEncounter(state, {
+                ...state.run,
+                levels,
+                seenLevelIds: [...seenLevelIds, replacement.id]
+            });
+        }
+
+        case "HOST_UPDATE_RESOURCES": {
+            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            const clamp = (val, min, max, fallback) => {
+                const n = Number(val);
+                if (!Number.isFinite(n)) return fallback;
+                return Math.max(min, Math.min(max, Math.round(n)));
+            };
+            const health = clamp(action.health, 0, 99, state.run.health);
+            const skips = clamp(action.skips, 0, 99, state.run.skips);
+            const bandwidth = clamp(action.bandwidth, 0, 999, state.run.bandwidth);
+
+            let levels = [...state.run.levels];
+            let progress = [...state.run.progress];
+            let seenLevelIds = [...state.run.seenLevelIds];
+            let levelIndex = state.run.levelIndex;
+
+            if (action.levelCount !== undefined) {
+                const drawMode = state.run.hostPoolMode || "normal";
+                const targetCount = clamp(action.levelCount, Math.max(1, state.run.cleared + 1), 15, levels.length);
+                const forbidden = getUnlockedPackWords(state.run.ownedPackIds).map((w) => w.text);
+                while (levels.length < targetCount) {
+                    const next = createReplacementLevel(seenLevelIds, random, forbidden, drawMode)
+                        || createReplacementLevel(levels.map((l) => l.id), random, forbidden, drawMode);
+                    if (!next) break;
+                    levels.push(next);
+                    progress.push("pending");
+                    seenLevelIds.push(next.id);
+                }
+                if (levels.length > targetCount) {
+                    levels = levels.slice(0, targetCount);
+                    progress = progress.slice(0, targetCount);
+                    levelIndex = Math.min(levelIndex, levels.length - 1);
+                }
+            }
+
+            return {
+                ...state,
+                run: {
+                    ...state.run,
+                    health,
+                    skips,
+                    bandwidth,
+                    levels,
+                    progress,
+                    seenLevelIds,
+                    levelIndex
+                },
+                error: ""
+            };
+        }
+
+        case "HOST_TOGGLE_PACK": {
+            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            const pack = getWordPack(action.packId);
+            if (!pack) return state;
+            const hasPack = state.run.ownedPackIds.includes(pack.id);
+            const ownedPackIds = hasPack
+                ? state.run.ownedPackIds.filter((id) => id !== pack.id)
+                : [...state.run.ownedPackIds, pack.id];
+            const removedWordIds = hasPack ? new Set(pack.words.map((w) => w.id)) : null;
+            const nextDraft = removedWordIds && state.encounter
+                ? state.encounter.draft.filter((id) => !removedWordIds.has(id))
+                : state.encounter?.draft;
+            const nextDisabled = removedWordIds
+                ? state.run.constraints.disabledWordIds.filter((id) => !removedWordIds.has(id))
+                : state.run.constraints.disabledWordIds;
+
+            return {
+                ...state,
+                run: {
+                    ...state.run,
+                    ownedPackIds,
+                    constraints: {
+                        ...state.run.constraints,
+                        disabledWordIds: nextDisabled
+                    }
+                },
+                encounter: state.encounter ? { ...state.encounter, draft: nextDraft } : null,
+                error: ""
+            };
+        }
+
+        case "HOST_SET_CONSTRAINTS": {
+            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            const prev = state.run.constraints;
+            let disabledWordIds = [...prev.disabledWordIds];
+            if (action.clearDisabled) {
+                disabledWordIds = [];
+            } else if (action.toggleDisabledWordId && WORDS_BY_ID.has(action.toggleDisabledWordId)) {
+                const targetId = action.toggleDisabledWordId;
+                if (disabledWordIds.includes(targetId)) {
+                    disabledWordIds = disabledWordIds.filter((id) => id !== targetId);
+                } else {
+                    disabledWordIds.push(targetId);
+                }
+            }
+            const maxWordUses = action.maxWordUses !== undefined
+                ? (action.maxWordUses ? Number(action.maxWordUses) : null)
+                : prev.maxWordUses;
+            const maxGuessRank = action.maxGuessRank !== undefined
+                ? Math.max(1, Math.min(5, Number(action.maxGuessRank) || 5))
+                : prev.maxGuessRank;
+            const disabledSet = new Set(disabledWordIds);
+            const nextDraft = state.encounter
+                ? state.encounter.draft.filter((id) => !disabledSet.has(id))
+                : null;
+            return {
+                ...state,
+                run: {
+                    ...state.run,
+                    constraints: {
+                        disabledWordIds,
+                        maxWordUses,
+                        maxGuessRank
+                    }
+                },
+                encounter: state.encounter ? { ...state.encounter, draft: nextDraft } : null,
+                error: ""
+            };
+        }
+
+        case "HOST_MANUAL_EVALUATE": {
+            if (state.screen !== "game" || state.phase !== "compose" || !state.run || state.run.mode !== "host") {
+                return state;
+            }
+            const guesses = Array.from({ length: 5 }, (_, i) => {
+                const raw = String(action.guesses?.[i] || "").trim();
+                return raw ? Array.from(raw)[0] : "×";
+            });
+            const level = state.run.levels[state.run.levelIndex];
+            const maxGuessRank = state.run.constraints.maxGuessRank || 5;
+            const matchingGuess = findMatchingGuess(level, guesses, maxGuessRank);
+            const displayedMatch = findMatchingGuess(level, guesses, 5);
+            const wordCount = state.encounter.draft.length;
+            const cost = action.waiveBandwidth ? 0 : getBandwidthCost(state.run, wordCount);
+            const progress = [...state.run.progress];
+            const baseRun = {
+                ...state.run,
+                bandwidth: Math.max(0, state.run.bandwidth - cost),
+                attempts: state.run.attempts + 1,
+                wordsTransmitted: state.run.wordsTransmitted + wordCount
+            };
+
+            if (matchingGuess) {
+                progress[state.run.levelIndex] = "cleared";
+                return {
+                    ...state,
+                    phase: "result",
+                    run: {
+                        ...baseRun,
+                        cleared: baseRun.cleared + 1,
+                        completedLevels: [
+                            ...baseRun.completedLevels,
+                            {
+                                levelNumber: state.run.levelIndex + 1,
+                                target: level.concept,
+                                gloss: level.gloss,
+                                words: state.encounter.draft.map((id) => WORDS_BY_ID.get(id)?.text || id),
+                                guesses,
+                                matchIndex: guesses.indexOf(matchingGuess),
+                                maxGuessRank
+                            }
+                        ],
+                        progress
+                    },
+                    encounter: { ...state.encounter, latestGuesses: guesses },
+                    result: {
+                        status: "success",
+                        guess: matchingGuess,
+                        guesses,
+                        matchedGuess: matchingGuess,
+                        maxGuessRank
+                    },
+                    error: ""
+                };
+            }
+
+            const health = Math.max(0, baseRun.health - 1);
+            const failedRun = { ...baseRun, health };
+            const noResources = !action.waiveBandwidth && failedRun.bandwidth < getBandwidthCost(failedRun, 1);
+
+            if (health <= 0 || noResources) {
+                progress[state.run.levelIndex] = "failed";
+                const failedLevel = {
+                    levelNumber: state.run.levelIndex + 1,
+                    target: level.concept,
+                    gloss: level.gloss,
+                    words: state.encounter.draft.map((id) => WORDS_BY_ID.get(id)?.text || id),
+                    guesses,
+                    matchIndex: displayedMatch ? guesses.indexOf(displayedMatch) : -1,
+                    maxGuessRank,
+                    failed: true
+                };
+                return {
+                    ...state,
+                    screen: "game",
+                    phase: "result",
+                    run: { ...failedRun, progress, failedLevel },
+                    encounter: { ...state.encounter, latestGuesses: guesses },
+                    result: {
+                        status: "failure",
+                        guess: guesses[0] || "×",
+                        guesses,
+                        matchedGuess: displayedMatch,
+                        maxGuessRank,
+                        reason: health <= 0 ? "health" : "bandwidth"
+                    },
+                    error: ""
+                };
+            }
+
+            return {
+                ...state,
+                phase: "result",
+                run: failedRun,
+                encounter: { ...state.encounter, latestGuesses: guesses },
+                result: {
+                    status: "failure",
+                    guess: guesses[0] || "×",
+                    guesses,
+                    matchedGuess: displayedMatch,
+                    maxGuessRank
+                },
+                error: ""
+            };
+        }
+
+        case "HOST_SKIP_TO_NEXT": {
+            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            if (state.run.levelIndex >= state.run.levels.length - 1) {
+                return finishRun(state, state.run);
+            }
+            return resetEncounter(state, { ...state.run, levelIndex: state.run.levelIndex + 1 });
+        }
+
+        case "HOST_FINISH_RUN": {
+            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            return finishRun(state, state.run);
+        }
+
         default:
             return state;
     }
@@ -963,13 +1288,14 @@ export function gameReducer(state, action) {
 export function loadMetaState() {
     try {
         const raw = window.localStorage.getItem(META_STORAGE_KEY);
-        if (!raw) return { challengeUnlocked: false };
+        if (!raw) return { challengeUnlocked: false, devMode: false };
         const parsed = JSON.parse(raw);
         return {
-            challengeUnlocked: Boolean(parsed?.challengeUnlocked)
+            challengeUnlocked: Boolean(parsed?.challengeUnlocked),
+            devMode: Boolean(parsed?.devMode)
         };
     } catch {
-        return { challengeUnlocked: false };
+        return { challengeUnlocked: false, devMode: false };
     }
 }
 
@@ -977,7 +1303,10 @@ export function saveMetaState(meta) {
     try {
         window.localStorage.setItem(
             META_STORAGE_KEY,
-            JSON.stringify({ challengeUnlocked: Boolean(meta?.challengeUnlocked) })
+            JSON.stringify({
+                challengeUnlocked: Boolean(meta?.challengeUnlocked),
+                devMode: Boolean(meta?.devMode)
+            })
         );
     } catch {
         // Ignore storage errors
@@ -988,9 +1317,14 @@ export function isResumableState(saved) {
     if (!saved || typeof saved !== "object") return false;
     if (saved.screen !== "game" || !saved.run) return false;
     if (saved.phase === "challenge-allocate") return false;
-    const mode = saved.run.mode === "challenge" ? "challenge" : "normal";
+    const mode = saved.run.mode === "challenge" ? "challenge" : (saved.run.mode === "host" ? "host" : "normal");
+    if (!Array.isArray(saved.run.levels)) return false;
+    if (mode === "host") {
+        if (saved.run.levels.length < 1 || saved.run.levels.length > 15) return false;
+        return saved.run.levels.every((lvl) => lvl && typeof lvl.concept === "string" && lvl.concept.length > 0);
+    }
     const expectedCount = getLevelCount(mode);
-    if (!Array.isArray(saved.run.levels) || saved.run.levels.length !== expectedCount) return false;
+    if (saved.run.levels.length !== expectedCount) return false;
     const { catalog } = getTargetPool(mode);
     const levelById = new Map(catalog.map((item) => [item.id, item]));
     return saved.run.levels.every((lvl) => lvl && levelById.has(lvl.id));
@@ -1023,10 +1357,19 @@ export function loadSavedGameState() {
         if (!raw) return null;
         const parsed = JSON.parse(raw);
         if (!isResumableState(parsed)) return null;
-        const mode = parsed.run.mode === "challenge" ? "challenge" : "normal";
+        const mode = parsed.run.mode === "challenge" ? "challenge" : (parsed.run.mode === "host" ? "host" : "normal");
         const { catalog } = getTargetPool(mode);
         const levelById = new Map(catalog.map((item) => [item.id, item]));
-        const hydratedLevels = parsed.run.levels.map((lvl) => ({ ...levelById.get(lvl.id) }));
+        const hydratedLevels = parsed.run.levels.map((lvl) => {
+            if (levelById.has(lvl.id)) return { ...levelById.get(lvl.id) };
+            return {
+                id: lvl.id || `custom-${lvl.concept}`,
+                concept: lvl.concept,
+                gloss: lvl.gloss || "",
+                acceptedAnswers: Array.isArray(lvl.acceptedAnswers) ? lvl.acceptedAnswers : [lvl.concept],
+                custom: true
+            };
+        });
         const safeDraft = Array.isArray(parsed.encounter?.draft)
             ? parsed.encounter.draft.filter((id) => WORDS_BY_ID.has(id))
             : [];

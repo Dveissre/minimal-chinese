@@ -11,7 +11,7 @@ import {
     isResumableState
 } from "../src/game-state.js";
 import { buildGuessMessages, buildRequestPayload, isApiConfigured, parseGuessResponse } from "../src/guess-api.js";
-import { CHALLENGE_TARGET_POOL_SET, WORD_CATEGORIES, WORD_PACK_CATALOG } from "../src/words.js";
+import { CHALLENGE_TARGET_POOL_SET, TARGET_POOL_SET, WORD_CATEGORIES, WORD_PACK_CATALOG } from "../src/words.js";
 
 const deterministicRandom = () => 0.1;
 const sampleWordId = WORD_CATEGORIES[0].words[0].id;
@@ -227,7 +227,7 @@ test("buildRequestPayload sets reasoning controls cleanly and omits max_tokens",
     assert.equal(sfLow.response_format.json_schema.schema.properties.guesses.items.enum.length, 341);
 
     const sfChallenge = buildRequestPayload(sfCfg, [{ role: "user", content: "hi" }], { useResponseSchema: true, mode: "challenge" });
-    assert.equal(sfChallenge.response_format.json_schema.schema.properties.guesses.items.enum.length, 509);
+    assert.equal(sfChallenge.response_format.json_schema.schema.properties.guesses.items.enum.length, 541);
 
     const sfOff = buildRequestPayload({ ...sfCfg, reasoningMode: "off" }, [{ role: "user", content: "hi" }]);
     assert.equal(sfOff.enable_thinking, false);
@@ -410,4 +410,84 @@ test("Challenge mode 2+4 base swap (取舍) grants random pack and cannot be can
     assert.equal(state.run.health, 3);
     assert.equal(state.run.skips, 3);
     assert.equal(state.run.bandwidth, 60);
+});
+
+test("Host mode supports custom targets, stats/level resize, pack/constraint toggles, manual 5-guess judge, and early finish", () => {
+    let state = gameReducer(INITIAL_STATE, { type: "START_RUN", mode: "host", random: deterministicRandom });
+    assert.equal(state.run.mode, "host");
+    assert.equal(state.run.hostPoolMode, "normal");
+    assert.equal(state.run.levels.length, 10);
+    assert.ok(state.run.levels.every((l) => TARGET_POOL_SET.has(l.concept)));
+
+    // Switch host pool between 341 normal and 541 challenge
+    state = gameReducer(state, { type: "HOST_SET_POOL_MODE", poolMode: "challenge", random: deterministicRandom });
+    assert.equal(state.run.hostPoolMode, "challenge");
+    state = gameReducer(state, { type: "HOST_RANDOM_TARGET", random: () => 0.99 });
+    assert.ok(CHALLENGE_TARGET_POOL_SET.has(state.run.levels[0].concept));
+
+    state = gameReducer(state, { type: "HOST_SET_POOL_MODE", poolMode: "normal", random: deterministicRandom });
+    assert.equal(state.run.hostPoolMode, "normal");
+    state = gameReducer(state, { type: "HOST_RANDOM_TARGET", random: () => 0.99 });
+    assert.ok(TARGET_POOL_SET.has(state.run.levels[0].concept));
+
+    // 1. Set a custom target outside the 541 pool
+    state = gameReducer(state, { type: "HOST_SET_TARGET", concept: "喵", gloss: "meow" });
+    assert.equal(state.run.levels[0].concept, "喵");
+    assert.equal(state.run.levels[0].gloss, "meow");
+    assert.equal(isResumableState(state), true);
+
+    // 2. Update resources & resize total levels to 6
+    state = gameReducer(state, {
+        type: "HOST_UPDATE_RESOURCES",
+        health: 7,
+        skips: 2,
+        bandwidth: 45,
+        levelCount: 6,
+        random: deterministicRandom
+    });
+    assert.equal(state.run.health, 7);
+    assert.equal(state.run.skips, 2);
+    assert.equal(state.run.bandwidth, 45);
+    assert.equal(state.run.levels.length, 6);
+    assert.equal(state.run.progress.length, 6);
+
+    // 3. Toggle word pack on and off
+    state = gameReducer(state, { type: "HOST_TOGGLE_PACK", packId: "wuxing" });
+    assert.ok(state.run.ownedPackIds.includes("wuxing"));
+    state = gameReducer(state, { type: "HOST_TOGGLE_PACK", packId: "wuxing" });
+    assert.equal(state.run.ownedPackIds.includes("wuxing"), false);
+
+    // 4. Constraints: repetition cap, guess rank, disabled word toggle & clear
+    state = gameReducer(state, {
+        type: "HOST_SET_CONSTRAINTS",
+        maxWordUses: 2,
+        maxGuessRank: 3,
+        toggleDisabledWordId: sampleWordId
+    });
+    assert.equal(state.run.constraints.maxWordUses, 2);
+    assert.equal(state.run.constraints.maxGuessRank, 3);
+    assert.ok(state.run.constraints.disabledWordIds.includes(sampleWordId));
+
+    state = gameReducer(state, { type: "HOST_SET_CONSTRAINTS", clearDisabled: true });
+    assert.equal(state.run.constraints.disabledWordIds.length, 0);
+
+    // 5. Manual 5-guess judge with waived bandwidth (hit at rank #2 within Top 3)
+    state = gameReducer(state, { type: "ADD_WORD", wordId: sampleWordId });
+    state = gameReducer(state, { type: "ADD_WORD", wordId: sampleWordId2 });
+    state = gameReducer(state, {
+        type: "HOST_MANUAL_EVALUATE",
+        guesses: ["猫", "喵", "狗", "", ""],
+        waiveBandwidth: true
+    });
+    assert.equal(state.phase, "result");
+    assert.equal(state.result.status, "success");
+    assert.equal(state.run.bandwidth, 45); // waived
+    assert.equal(state.run.cleared, 1);
+    assert.deepEqual(state.result.guesses, ["猫", "喵", "狗", "×", "×"]);
+
+    // 6. Early finish transitions cleanly to summary
+    state = gameReducer(state, { type: "HOST_FINISH_RUN" });
+    assert.equal(state.screen, "summary");
+    assert.equal(state.phase, "complete");
+    assert.equal(state.run.completedLevels.length, 1);
 });

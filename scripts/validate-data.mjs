@@ -21,11 +21,11 @@ const packWords = WORD_PACK_CATALOG.flatMap((p) => p.words);
 
 assert.equal(WORD_CATEGORIES.length, 12, "Expected 12 base categories");
 assert.equal(baseWords.length, 61, "Expected 60 base characters + 1 punctuation tile");
-assert.equal(WORD_PACK_CATALOG.length, 26, "Expected 26 word packs");
-assert.equal(packWords.length, 139, "Expected 139 total pack characters");
+assert.equal(WORD_PACK_CATALOG.length, 30, "Expected 30 word packs");
+assert.equal(packWords.length, 164, "Expected 164 total pack characters");
 assert.equal(LEVEL_CATALOG.length, 341, "Expected 341 normal target characters");
-assert.equal(CHALLENGE_EXTRA_CATALOG.length, 168, "Expected 168 challenge-extra target characters");
-assert.equal(CHALLENGE_LEVEL_CATALOG.length, 509, "Expected 509 total challenge target characters");
+assert.equal(CHALLENGE_EXTRA_CATALOG.length, 200, "Expected 200 challenge-extra target characters");
+assert.equal(CHALLENGE_LEVEL_CATALOG.length, 541, "Expected 541 total challenge target characters");
 assert.equal(WORDS_BY_ID.size, baseWords.length + packWords.length, "All word IDs must be unique");
 
 const seenChars = new Map();

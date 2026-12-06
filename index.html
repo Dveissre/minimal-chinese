@@ -68,6 +68,12 @@
                         <div class="run-level-group">
                             <span id="level-label" class="level-label">第 01 / 10 关</span>
                             <button id="abandon-run-btn" class="text-btn" type="button">重来</button>
+                            <div id="host-toolbar" class="host-toolbar" hidden>
+                                <button id="host-copy-target-btn" class="button button-outline button-xs" type="button">复制目标</button>
+                                <button id="host-conceal-btn" class="button button-outline button-xs" type="button">遮挡目标</button>
+                                <button id="host-snapshot-btn" class="button button-outline button-xs" type="button">状态图</button>
+                                <button id="open-host-panel-btn" class="button button-primary button-xs" type="button">主持台</button>
+                            </div>
                         </div>
 
                         <dl class="run-stats" aria-label="当前资源">
@@ -92,7 +98,7 @@
                 <!-- Main Encounter Row -->
                 <section id="encounter-section" class="encounter-grid" aria-labelledby="target-concept">
                     <div class="target-zone">
-                        <div class="target-tile" aria-live="polite">
+                        <div id="target-tile" class="target-tile" aria-live="polite">
                             <h1 id="target-concept" class="target-char">梦</h1>
                             <p id="target-gloss" class="target-gloss" title="仅用于为您锁定词义，不会发送给 AI">dream</p>
                         </div>
@@ -168,13 +174,17 @@
             <div class="stage-panel-head">
                 <h2 id="difficulty-title">选择难度</h2>
             </div>
-            <div class="choice-grid choice-grid-2">
+            <div id="difficulty-grid" class="choice-grid choice-grid-2">
                 <button id="choose-normal-btn" class="choice-card is-difficulty-card" type="button">
                     <span class="choice-title">普通</span>
                 </button>
                 <button id="choose-challenge-btn" class="choice-card is-difficulty-card" type="button">
                     <span class="choice-title">挑战</span>
                     <span id="challenge-lock-note" class="difficulty-note" hidden>通关普通模式解锁</span>
+                </button>
+                <button id="choose-host-btn" class="choice-card is-difficulty-card" type="button" hidden>
+                    <span class="choice-title">主持</span>
+                    <span class="difficulty-note">桌游模式</span>
                 </button>
             </div>
         </div>
@@ -300,7 +310,8 @@
                 </div>
                 <div id="word-pack-options" class="choice-grid choice-grid-3"></div>
                 <p id="word-pack-message" class="inline-message" aria-live="polite"></p>
-                <div class="stage-footer">
+                <div class="stage-footer stage-footer-row">
+                    <button id="host-shop-snapshot-btn" class="button button-outline" type="button" hidden>截交易图</button>
                     <button id="leave-word-pack-btn" class="button button-outline" type="button">跳过不买</button>
                 </div>
             </section>
@@ -348,6 +359,7 @@
             <p id="result-detail" class="result-detail"></p>
             <div id="result-guesses" class="result-guesses"></div>
             <div class="modal-footer">
+                <button id="result-snapshot-btn" class="button button-outline" type="button">截图</button>
                 <button id="result-action-btn" class="button button-primary button-large" type="button">继续</button>
             </div>
         </div>
@@ -407,6 +419,155 @@
         </div>
     </div>
 
+    <!-- Host Manual Judge Modal (bypass AI & input top 5 guesses) -->
+    <div id="host-judge-overlay" class="modal-overlay" hidden>
+        <div class="modal-card host-judge-card" role="dialog" aria-modal="true" aria-labelledby="host-judge-title">
+            <div class="modal-head">
+                <h2 id="host-judge-title">录入猜测</h2>
+                <button id="close-host-judge-btn" class="icon-close" type="button" aria-label="关闭">×</button>
+            </div>
+            <form id="host-judge-form" class="host-judge-form">
+                <div class="host-judge-meta">
+                    <span>当前描述：<strong id="host-judge-clue">（空）</strong></span>
+                    <span id="host-judge-target-note" class="host-judge-target-note"></span>
+                </div>
+                <div class="host-guess-row" aria-label="输入前五个猜测">
+                    <label class="host-guess-cell">
+                        <span>#1</span>
+                        <input id="host-guess-0" class="input host-guess-input" type="text" autocomplete="off" placeholder="字">
+                    </label>
+                    <label class="host-guess-cell">
+                        <span>#2</span>
+                        <input id="host-guess-1" class="input host-guess-input" type="text" autocomplete="off" placeholder="字">
+                    </label>
+                    <label class="host-guess-cell">
+                        <span>#3</span>
+                        <input id="host-guess-2" class="input host-guess-input" type="text" autocomplete="off" placeholder="字">
+                    </label>
+                    <label class="host-guess-cell">
+                        <span>#4</span>
+                        <input id="host-guess-3" class="input host-guess-input" type="text" autocomplete="off" placeholder="字">
+                    </label>
+                    <label class="host-guess-cell">
+                        <span>#5</span>
+                        <input id="host-guess-4" class="input host-guess-input" type="text" autocomplete="off" placeholder="字">
+                    </label>
+                </div>
+                <p class="field-hint">可逐格输入单字，或直接粘贴多个字自动填入；空位按 × 计。</p>
+                <label class="host-checkbox">
+                    <input id="host-waive-bandwidth" type="checkbox">
+                    <span>免扣本次字数配额</span>
+                </label>
+                <div class="modal-footer modal-footer-between host-judge-footer">
+                    <div class="host-judge-left-btns">
+                        <button id="host-judge-ai-btn" class="button button-ghost button-sm" type="button">改用 AI 猜</button>
+                    </div>
+                    <div class="host-judge-right-btns">
+                        <button id="host-judge-hit-btn" class="button button-outline" type="button">直接判中</button>
+                        <button id="host-judge-submit-btn" class="button button-primary" type="submit">提交判定</button>
+                    </div>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <!-- Host Control Console Modal -->
+    <div id="host-panel-overlay" class="modal-overlay" hidden>
+        <div class="modal-card host-panel-card" role="dialog" aria-modal="true" aria-labelledby="host-panel-title">
+            <div class="modal-head">
+                <h2 id="host-panel-title">主持台</h2>
+                <button id="close-host-panel-btn" class="icon-close" type="button" aria-label="关闭">×</button>
+            </div>
+            <div class="host-tabs" role="tablist">
+                <button id="host-tab-target" class="host-tab is-active" type="button" data-host-tab="target">目标字</button>
+                <button id="host-tab-stats" class="host-tab" type="button" data-host-tab="stats">数值与规则</button>
+                <button id="host-tab-packs" class="host-tab" type="button" data-host-tab="packs">汉字包</button>
+                <button id="host-tab-disabled" class="host-tab" type="button" data-host-tab="disabled">失语禁字</button>
+            </div>
+
+            <!-- Tab 1: Target Picker -->
+            <section id="host-pane-target" class="host-pane">
+                <div class="host-row">
+                    <select id="host-pool-select" class="input host-pool-select" aria-label="目标字库范围">
+                        <option value="normal">普通池（341字）</option>
+                        <option value="challenge">挑战池（541字）</option>
+                    </select>
+                    <input id="host-target-search" class="input" type="text" placeholder="搜索字库（汉字或英文）">
+                    <button id="host-random-target-btn" class="button button-outline" type="button">随机换题</button>
+                    <button id="host-panel-copy-target-btn" class="button button-outline" type="button">复制目标</button>
+                </div>
+                <div class="host-row host-custom-row">
+                    <input id="host-custom-char" class="input host-char-input" type="text" placeholder="自定义字">
+                    <input id="host-custom-gloss" class="input" type="text" placeholder="可选英文释义（如 dream）">
+                    <button id="host-set-custom-btn" class="button button-primary" type="button">设为目标</button>
+                </div>
+                <div id="host-target-grid" class="host-target-grid" aria-label="候选目标字池"></div>
+            </section>
+
+            <!-- Tab 2: Stats & Constraints & Flow -->
+            <section id="host-pane-stats" class="host-pane" hidden>
+                <div class="host-stats-grid">
+                    <label class="field">
+                        <span class="field-label">生命</span>
+                        <input id="host-stat-health" class="input" type="number" min="0" max="99">
+                    </label>
+                    <label class="field">
+                        <span class="field-label">换题</span>
+                        <input id="host-stat-skips" class="input" type="number" min="0" max="99">
+                    </label>
+                    <label class="field">
+                        <span class="field-label">配额（字）</span>
+                        <input id="host-stat-bandwidth" class="input" type="number" min="0" max="999">
+                    </label>
+                    <label class="field">
+                        <span class="field-label">总关数（1–15）</span>
+                        <input id="host-stat-levels" class="input" type="number" min="1" max="15">
+                    </label>
+                </div>
+                <div class="host-stats-grid">
+                    <label class="field">
+                        <span class="field-label">去重上限</span>
+                        <select id="host-constraint-repeat" class="input">
+                            <option value="">无限制</option>
+                            <option value="3">每字至多 3 次</option>
+                            <option value="2">每字至多 2 次</option>
+                            <option value="1">每字至多 1 次</option>
+                        </select>
+                    </label>
+                    <label class="field">
+                        <span class="field-label">准心窗口</span>
+                        <select id="host-constraint-rank" class="input">
+                            <option value="5">前 5 猜（默认）</option>
+                            <option value="4">前 4 猜</option>
+                            <option value="3">前 3 猜</option>
+                            <option value="2">前 2 猜</option>
+                            <option value="1">第 1 猜直接命中</option>
+                        </select>
+                    </label>
+                </div>
+                <div class="host-flow-actions">
+                    <button id="host-apply-stats-btn" class="button button-primary" type="button">应用修改</button>
+                    <button id="host-skip-level-btn" class="button button-outline" type="button">跳过本关</button>
+                    <button id="host-finish-run-btn" class="button button-outline" type="button">立即结算</button>
+                </div>
+            </section>
+
+            <!-- Tab 3: Word Packs -->
+            <section id="host-pane-packs" class="host-pane" hidden>
+                <div id="host-packs-grid" class="host-packs-grid"></div>
+            </section>
+
+            <!-- Tab 4: Disabled Words -->
+            <section id="host-pane-disabled" class="host-pane" hidden>
+                <div class="host-disabled-head">
+                    <span id="host-disabled-summary" class="field-hint">当前已禁用 0 字（点击下方单字切换禁用状态）</span>
+                    <button id="host-clear-disabled-btn" class="button button-outline button-sm" type="button">清空禁字</button>
+                </div>
+                <div id="host-disabled-grid" class="host-disabled-grid"></div>
+            </section>
+        </div>
+    </div>
+
     <!-- Share Summary Image Modal -->
     <div id="share-overlay" class="modal-overlay" hidden>
         <div class="modal-card share-card" role="dialog" aria-modal="true" aria-labelledby="share-title">
@@ -416,6 +577,12 @@
             </div>
             <div class="share-preview-wrap">
                 <img id="share-preview-img" class="share-preview-img" alt="简而言之结算图">
+            </div>
+            <div id="share-reveal-wrap" class="share-reveal-wrap" hidden>
+                <label class="host-checkbox">
+                    <input id="share-reveal-answer" type="checkbox" checked>
+                    <span>显示正确答案</span>
+                </label>
             </div>
             <p id="share-feedback" class="inline-message share-feedback" aria-live="polite"></p>
             <div class="modal-footer share-footer">
@@ -434,9 +601,10 @@
                 <span class="rules-tile">说</span>
                 <span class="rules-tile">字</span>
                 <span class="rules-tile">欲</span>
-                <span class="rules-tile">我</span>
+                <span id="rules-dev-trigger" class="rules-tile">我</span>
                 <span class="rules-tile">知</span>
             </div>
+            <p id="rules-dev-status" class="rules-dev-status" aria-live="polite" hidden></p>
         </div>
     </div>
 
