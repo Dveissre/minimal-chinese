@@ -36,6 +36,7 @@ import {
     getWordPack
 } from "./words.js";
 import {
+    buildSummarySubtitle,
     canvasToPngBlob,
     renderHostSnapshotPoster,
     renderResultPoster,
@@ -1052,26 +1053,21 @@ function renderSummaryScreen() {
     const { isVictory, rows } = getSummaryContext(run);
     el["summary-title"].textContent = isVictory ? "通关" : "失败";
     el["summary-title"].classList.toggle("is-failure", !isVictory);
-    const metaParts = [
-        `通关 ${run.cleared} / ${run.levels.length}`,
-        `用字 ${run.wordsTransmitted}`,
-        `提交 ${run.attempts}`,
-        `字包 ${run.ownedPackIds.length}`,
-        `余 ${run.bandwidth} 字`
-    ];
-    if (run.mode === "challenge") {
-        metaParts.unshift("挑战");
-    } else if (run.mode === "host") {
-        metaParts.unshift("主持");
-    }
-    el["summary-copy"].replaceChildren(document.createTextNode(metaParts.join(" · ")));
-    if (isVictory && run.justUnlockedChallenge) {
-        el["summary-copy"].appendChild(document.createTextNode(" · "));
+    const { line1, line2, showUnlock } = buildSummarySubtitle(run, isVictory);
+    const row1El = document.createElement("span");
+    row1El.className = "summary-copy-line";
+    row1El.appendChild(document.createTextNode(line1));
+    if (showUnlock) {
+        row1El.appendChild(document.createTextNode(" · "));
         const unlockSpan = document.createElement("span");
         unlockSpan.className = "summary-unlock-note";
         unlockSpan.textContent = "已解锁挑战模式";
-        el["summary-copy"].appendChild(unlockSpan);
+        row1El.appendChild(unlockSpan);
     }
+    const row2El = document.createElement("span");
+    row2El.className = "summary-copy-line is-secondary";
+    row2El.textContent = line2;
+    el["summary-copy"].replaceChildren(row1El, row2El);
 
     el["summary-screen"].classList.toggle("is-compact", rows.length > 10);
 

@@ -1,3 +1,5 @@
+import { getWordPack } from "./words.js";
+
 const COLORS = {
     bg: "#f6f4ef",
     surface: "#fcfbf8",
@@ -54,6 +56,49 @@ function drawEllipsisText(ctx, text, x, y, maxWidth) {
     ctx.fillText(`${trimmed}…`, x, y);
 }
 
+export function buildSummarySubtitle(run, isVictory) {
+    const modeLabel = run.mode === "challenge"
+        ? "挑战"
+        : (run.mode === "host" ? "主持" : "普通");
+    const line1 = [
+        modeLabel,
+        `通关 ${run.cleared} / ${run.levels.length}`,
+        `生命 ${run.health}`,
+        `换题 ${run.skips}`,
+        `配额余 ${run.bandwidth} 字`
+    ].join(" · ");
+
+    const packNames = (run.ownedPackIds || [])
+        .map((id) => getWordPack(id)?.name)
+        .filter(Boolean);
+    const packsLabel = packNames.length > 0 ? `字包：${packNames.join(" ")}` : "字包：无";
+    const line2 = [`用字 ${run.wordsTransmitted}`, packsLabel].join(" · ");
+
+    return {
+        line1,
+        line2,
+        showUnlock: Boolean(isVictory && run.justUnlockedChallenge)
+    };
+}
+
+function wrapCenterText(ctx, text, maxWidth) {
+    if (!text) return [];
+    if (ctx.measureText(text).width <= maxWidth) return [text];
+    const lines = [];
+    let current = "";
+    for (const ch of text) {
+        const next = current + ch;
+        if (current && ctx.measureText(next).width > maxWidth) {
+            lines.push(current);
+            current = ch;
+        } else {
+            current = next;
+        }
+    }
+    if (current) lines.push(current);
+    return lines;
+}
+
 export async function renderSummaryPoster({ run, isVictory, rows }) {
     if (document.fonts?.ready) {
         try {
@@ -63,8 +108,15 @@ export async function renderSummaryPoster({ run, isVictory, rows }) {
         }
     }
 
+    const { line1, line2, showUnlock } = buildSummarySubtitle(run, isVictory);
+    const measureCanvas = document.createElement("canvas");
+    const mctx = measureCanvas.getContext("2d");
+    mctx.font = `400 14px ${FONT_SANS}`;
+    const line2Wrapped = wrapCenterText(mctx, line2, INNER_W);
+    const extraLine2H = Math.max(0, line2Wrapped.length - 1) * 20;
+
     const rowHeights = rows.length > 0 ? rows.map(measureRowHeight) : [56];
-    const headerHeight = 104;
+    const headerHeight = 122 + extraLine2H;
     const tableHeight = rowHeights.reduce((sum, h) => sum + h, 0);
     const footerHeight = 44;
     const totalHeight = PAD_TOP + headerHeight + tableHeight + footerHeight + PAD_BOTTOM;
@@ -91,26 +143,13 @@ export async function renderSummaryPoster({ run, isVictory, rows }) {
     ctx.textBaseline = "middle";
     ctx.fillStyle = isVictory ? COLORS.ink : COLORS.vermilion;
     ctx.font = `700 46px ${FONT_SERIF}`;
-    ctx.fillText(titleText, WIDTH / 2, PAD_TOP + 24);
+    ctx.fillText(titleText, WIDTH / 2, PAD_TOP + 22);
 
-    // Subtitle stats
-    const metaParts = [
-        `通关 ${run.cleared} / ${run.levels.length}`,
-        `用字 ${run.wordsTransmitted}`,
-        `提交 ${run.attempts}`,
-        `字包 ${run.ownedPackIds.length}`,
-        `余 ${run.bandwidth} 字`
-    ];
-    if (run.mode === "challenge") {
-        metaParts.unshift("挑战");
-    }
-    const subtitleBase = metaParts.join(" · ");
-    const showUnlock = Boolean(isVictory && run.justUnlockedChallenge);
-
+    // Subtitle Line 1: mode + progress + final stats (+ optional unlock badge)
+    const line1Y = PAD_TOP + 66;
     ctx.font = `400 15px ${FONT_SANS}`;
-    const subtitleY = PAD_TOP + 68;
     if (showUnlock) {
-        const prefix = `${subtitleBase} · `;
+        const prefix = `${line1} · `;
         const unlock = "已解锁挑战模式";
         const prefixW = ctx.measureText(prefix).width;
         ctx.font = `600 15px ${FONT_SANS}`;
@@ -120,14 +159,22 @@ export async function renderSummaryPoster({ run, isVictory, rows }) {
         ctx.textAlign = "left";
         ctx.font = `400 15px ${FONT_SANS}`;
         ctx.fillStyle = COLORS.inkSoft;
-        ctx.fillText(prefix, startX, subtitleY);
+        ctx.fillText(prefix, startX, line1Y);
         ctx.font = `600 15px ${FONT_SANS}`;
         ctx.fillStyle = COLORS.jade;
-        ctx.fillText(unlock, startX + prefixW, subtitleY);
+        ctx.fillText(unlock, startX + prefixW, line1Y);
     } else {
         ctx.fillStyle = COLORS.inkSoft;
-        ctx.fillText(subtitleBase, WIDTH / 2, subtitleY);
+        ctx.fillText(line1, WIDTH / 2, line1Y);
     }
+
+    // Subtitle Line 2: words used + acquired word pack names
+    ctx.textAlign = "center";
+    ctx.font = `400 14px ${FONT_SANS}`;
+    ctx.fillStyle = COLORS.inkFaint;
+    line2Wrapped.forEach((seg, idx) => {
+        ctx.fillText(seg, WIDTH / 2, PAD_TOP + 92 + idx * 20);
+    });
 
     // Table top rule
     let cursorY = PAD_TOP + headerHeight;

@@ -1922,11 +1922,11 @@ body:not([data-phase="compose"]) .word-tile:not(.is-disabled) {
 
 .summary-head {
     text-align: center;
-    margin-bottom: 14px;
+    margin-bottom: 12px;
 }
 
 .summary-title {
-    margin: 0 0 6px;
+    margin: 0 0 4px;
     font-family: var(--font-serif);
     font-size: 54px;
     line-height: 1.08;
@@ -1940,9 +1940,23 @@ body:not([data-phase="compose"]) .word-tile:not(.is-disabled) {
 
 .summary-copy {
     margin: 0;
-    font-size: 16px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 3px;
+    font-size: 15px;
     color: var(--ink-soft);
     letter-spacing: 0.04em;
+    line-height: 1.4;
+}
+
+.summary-copy-line {
+    display: block;
+}
+
+.summary-copy-line.is-secondary {
+    font-size: 13.5px;
+    color: var(--ink-faint);
 }
 
 .summary-rows {
@@ -2063,16 +2077,21 @@ body:not([data-phase="compose"]) .word-tile:not(.is-disabled) {
 }
 
 .summary-screen.is-compact .summary-head {
-    margin-bottom: 10px;
+    margin-bottom: 8px;
 }
 
 .summary-screen.is-compact .summary-title {
-    font-size: 42px;
-    margin-bottom: 4px;
+    font-size: 40px;
+    margin-bottom: 3px;
 }
 
 .summary-screen.is-compact .summary-copy {
-    font-size: 14px;
+    font-size: 13.5px;
+    gap: 2px;
+}
+
+.summary-screen.is-compact .summary-copy-line.is-secondary {
+    font-size: 12.5px;
 }
 
 .summary-screen.is-compact .summary-row {
