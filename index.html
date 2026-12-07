@@ -25,6 +25,7 @@
             </button>
 
             <div class="nav-actions">
+                <button id="header-dev-panel-btn" class="button button-ghost button-nav" type="button" hidden>后台</button>
                 <button id="open-rules-btn" class="button button-ghost button-nav" type="button">玩法</button>
                 <button id="open-settings-btn" class="button button-ghost button-nav" type="button">
                     <span id="api-status-dot" class="status-dot is-unconfigured" aria-hidden="true"></span>
@@ -72,7 +73,7 @@
                                 <button id="host-copy-target-btn" class="button button-outline button-xs" type="button">复制目标</button>
                                 <button id="host-conceal-btn" class="button button-outline button-xs" type="button">遮挡目标</button>
                                 <button id="host-snapshot-btn" class="button button-outline button-xs" type="button">状态图</button>
-                                <button id="open-host-panel-btn" class="button button-primary button-xs" type="button">主持台</button>
+                                <button id="open-host-panel-btn" class="button button-primary button-xs" type="button">后台</button>
                             </div>
                         </div>
 
@@ -127,6 +128,7 @@
 
                             <div class="action-buttons">
                                 <button id="skip-btn" class="button button-outline" type="button">换题</button>
+                                <button id="host-verify-ai-btn" class="button button-outline" type="button" hidden>仅验证 AI</button>
                                 <button id="submit-btn" class="button button-primary" type="button">
                                     <span class="btn-label">发送给 AI</span>
                                     <span class="btn-loading" aria-hidden="true">AI 推演中…</span>
@@ -183,8 +185,7 @@
                     <span id="challenge-lock-note" class="difficulty-note" hidden>通关普通模式解锁</span>
                 </button>
                 <button id="choose-host-btn" class="choice-card is-difficulty-card" type="button" hidden>
-                    <span class="choice-title">主持</span>
-                    <span class="difficulty-note">桌游模式</span>
+                    <span class="choice-title">沙盒</span>
                 </button>
             </div>
         </div>
@@ -461,6 +462,7 @@
                 <div class="modal-footer modal-footer-between host-judge-footer">
                     <div class="host-judge-left-btns">
                         <button id="host-judge-ai-btn" class="button button-ghost button-sm" type="button">改用 AI 猜</button>
+                        <button id="host-judge-verify-ai-btn" class="button button-ghost button-sm" type="button">仅验证 AI</button>
                     </div>
                     <div class="host-judge-right-btns">
                         <button id="host-judge-hit-btn" class="button button-outline" type="button">直接判中</button>
@@ -475,7 +477,7 @@
     <div id="host-panel-overlay" class="modal-overlay" hidden>
         <div class="modal-card host-panel-card" role="dialog" aria-modal="true" aria-labelledby="host-panel-title">
             <div class="modal-head">
-                <h2 id="host-panel-title">主持台</h2>
+                <h2 id="host-panel-title">后台</h2>
                 <button id="close-host-panel-btn" class="icon-close" type="button" aria-label="关闭">×</button>
             </div>
             <div class="host-tabs" role="tablist">

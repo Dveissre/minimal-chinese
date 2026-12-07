@@ -59,7 +59,7 @@ function drawEllipsisText(ctx, text, x, y, maxWidth) {
 export function buildSummarySubtitle(run, isVictory) {
     const modeLabel = run.mode === "challenge"
         ? "挑战"
-        : (run.mode === "host" ? "主持" : "普通");
+        : (run.mode === "host" ? "沙盒" : "普通");
     const line1 = [
         modeLabel,
         `通关 ${run.cleared} / ${run.levels.length}`,
@@ -68,11 +68,20 @@ export function buildSummarySubtitle(run, isVictory) {
         `配额余 ${run.bandwidth} 字`
     ].join(" · ");
 
+    const wrongCount = Number.isFinite(run.wrongGuesses)
+        ? run.wrongGuesses
+        : Math.max(0, (run.attempts || 0) - (run.cleared || 0));
+    const rerollCount = run.replaced || 0;
     const packNames = (run.ownedPackIds || [])
         .map((id) => getWordPack(id)?.name)
         .filter(Boolean);
     const packsLabel = packNames.length > 0 ? `字包：${packNames.join(" ")}` : "字包：无";
-    const line2 = [`用字 ${run.wordsTransmitted}`, packsLabel].join(" · ");
+    const line2 = [
+        `猜错 ${wrongCount} 次`,
+        `换题 ${rerollCount} 次`,
+        `用字 ${run.wordsTransmitted}`,
+        packsLabel
+    ].join(" · ");
 
     return {
         line1,
@@ -313,7 +322,7 @@ export async function renderSummaryPoster({ run, isVictory, rows }) {
     ctx.font = `500 12px ${FONT_EN_SERIF}`;
     ctx.fillText("简而言之  ·  MINIMAL CHINESE", WIDTH / 2, footerY);
 
-    const modeTag = run.mode === "challenge" ? "挑战" : (run.mode === "host" ? "主持" : "普通");
+    const modeTag = run.mode === "challenge" ? "挑战" : (run.mode === "host" ? "沙盒" : "普通");
     const statusTag = isVictory ? "通关" : `第${run.levelIndex + 1}关`;
     const filename = `简而言之-${modeTag}-${statusTag}.png`;
 
@@ -433,7 +442,7 @@ export async function renderHostSnapshotPoster({
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = COLORS.ink;
     ctx.font = `700 22px ${FONT_SERIF}`;
-    ctx.fillText(`主持 · 第 ${String(run.levelIndex + 1).padStart(2, "0")} / ${run.levels.length} 关`, padX, y + 20);
+    ctx.fillText(`沙盒 · 第 ${String(run.levelIndex + 1).padStart(2, "0")} / ${run.levels.length} 关`, padX, y + 20);
 
     const stats = [
         { label: "配额", value: `${run.bandwidth} 字`, low: run.bandwidth <= 12 },
@@ -734,7 +743,7 @@ export async function renderHostSnapshotPoster({
     ctx.textBaseline = "middle";
     ctx.fillStyle = COLORS.inkFaint;
     ctx.font = `500 12px ${FONT_EN_SERIF}`;
-    ctx.fillText("简而言之  ·  MINIMAL CHINESE  ·  桌游状态卡", snapW / 2, footerY);
+    ctx.fillText("简而言之  ·  MINIMAL CHINESE  ·  沙盒状态卡", snapW / 2, footerY);
 
     const filename = `简而言之-状态-第${run.levelIndex + 1}关.png`;
     return {
@@ -1309,7 +1318,7 @@ export async function renderResultPoster({
     ctx.strokeRect(16.5, 16.5, w - 33, totalH - 33);
 
     // Header
-    const modePrefix = run.mode === "challenge" ? "挑战 · " : (run.mode === "host" ? "主持 · " : "");
+    const modePrefix = run.mode === "challenge" ? "挑战 · " : (run.mode === "host" ? "沙盒 · " : "");
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = COLORS.inkFaint;

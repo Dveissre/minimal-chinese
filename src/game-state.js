@@ -88,6 +88,7 @@ export function createRun(
         failedLevel: null,
         justUnlockedChallenge: false,
         replaced: 0,
+        wrongGuesses: 0,
         attempts: 0,
         wordsTransmitted: 0,
         bonusRewardId: null,
@@ -634,16 +635,20 @@ export function gameReducer(state, action) {
         case "SET_ERROR":
             return { ...state, error: action.message || "" };
 
-        case "SUBMIT_STARTED":
+        case "SUBMIT_STARTED": {
             if (
                 state.screen !== "game"
                 || state.phase !== "compose"
                 || !state.encounter.draft.length
-                || state.encounter.draft.length > state.run.bandwidth
             ) {
                 return state;
             }
+            const isPreview = Boolean(action.previewOnly && state.run.mode === "host");
+            if (!isPreview && state.encounter.draft.length > state.run.bandwidth) {
+                return state;
+            }
             return { ...state, phase: "evaluating", error: "" };
+        }
 
         case "SUBMIT_FAILED":
             if (state.phase !== "evaluating") return state;
@@ -656,6 +661,24 @@ export function gameReducer(state, action) {
             const maxGuessRank = state.run.constraints.maxGuessRank || 5;
             const matchingGuess = findMatchingGuess(level, guesses, maxGuessRank);
             const displayedMatch = findMatchingGuess(level, guesses, 5);
+
+            if (action.previewOnly && state.run.mode === "host") {
+                return {
+                    ...state,
+                    phase: "result",
+                    encounter: { ...state.encounter, latestGuesses: guesses },
+                    result: {
+                        status: matchingGuess ? "success" : "failure",
+                        guess: matchingGuess || guesses[0] || "×",
+                        guesses,
+                        matchedGuess: matchingGuess || displayedMatch,
+                        maxGuessRank,
+                        previewOnly: true
+                    },
+                    error: ""
+                };
+            }
+
             const wordCount = state.encounter.draft.length;
             const cost = getBandwidthCost(state.run, wordCount);
             const progress = [...state.run.progress];
@@ -701,7 +724,11 @@ export function gameReducer(state, action) {
             }
 
             const health = baseRun.health - 1;
-            const failedRun = { ...baseRun, health };
+            const failedRun = {
+                ...baseRun,
+                health,
+                wrongGuesses: (baseRun.wrongGuesses || 0) + 1
+            };
             const noResources = failedRun.bandwidth < getBandwidthCost(failedRun, 1);
 
             if (health <= 0 || noResources) {
@@ -752,6 +779,14 @@ export function gameReducer(state, action) {
 
         case "CONTINUE_RESULT":
             if (state.phase !== "result") return state;
+            if (state.result?.previewOnly) {
+                return {
+                    ...state,
+                    phase: "compose",
+                    result: null,
+                    error: ""
+                };
+            }
             if (state.result?.status === "success") {
                 if (state.run.levelIndex >= state.run.levels.length - 1) {
                     const justUnlockedChallenge = state.run.mode === "normal"
@@ -961,7 +996,7 @@ export function gameReducer(state, action) {
         }
 
         case "HOST_SET_POOL_MODE": {
-            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            if (state.screen !== "game" || !state.run || (state.run.mode !== "host" && !action.devMode)) return state;
             const hostPoolMode = action.poolMode === "challenge" ? "challenge" : "normal";
             const { poolSet } = getTargetPool(hostPoolMode);
             const forbidden = getUnlockedPackWords(state.run.ownedPackIds).map((w) => w.text);
@@ -990,7 +1025,7 @@ export function gameReducer(state, action) {
         }
 
         case "HOST_SET_TARGET": {
-            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            if (state.screen !== "game" || !state.run || (state.run.mode !== "host" && !action.devMode)) return state;
             const concept = String(action.concept || "").trim();
             if (!concept) return state;
             const { catalog } = getTargetPool("host");
@@ -1018,8 +1053,8 @@ export function gameReducer(state, action) {
         }
 
         case "HOST_RANDOM_TARGET": {
-            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
-            const drawMode = state.run.hostPoolMode || "normal";
+            if (state.screen !== "game" || !state.run || (state.run.mode !== "host" && !action.devMode)) return state;
+            const drawMode = state.run.hostPoolMode || (state.run.mode === "challenge" ? "challenge" : "normal");
             const excludedConcepts = [
                 state.run.levels[state.run.levelIndex]?.concept,
                 ...getUnlockedPackWords(state.run.ownedPackIds).map((word) => word.text)
@@ -1041,7 +1076,7 @@ export function gameReducer(state, action) {
         }
 
         case "HOST_UPDATE_RESOURCES": {
-            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            if (state.screen !== "game" || !state.run || (state.run.mode !== "host" && !action.devMode)) return state;
             const clamp = (val, min, max, fallback) => {
                 const n = Number(val);
                 if (!Number.isFinite(n)) return fallback;
@@ -1057,7 +1092,7 @@ export function gameReducer(state, action) {
             let levelIndex = state.run.levelIndex;
 
             if (action.levelCount !== undefined) {
-                const drawMode = state.run.hostPoolMode || "normal";
+                const drawMode = state.run.hostPoolMode || (state.run.mode === "challenge" ? "challenge" : "normal");
                 const targetCount = clamp(action.levelCount, Math.max(1, state.run.cleared + 1), 15, levels.length);
                 const forbidden = getUnlockedPackWords(state.run.ownedPackIds).map((w) => w.text);
                 while (levels.length < targetCount) {
@@ -1092,7 +1127,7 @@ export function gameReducer(state, action) {
         }
 
         case "HOST_TOGGLE_PACK": {
-            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            if (state.screen !== "game" || !state.run || (state.run.mode !== "host" && !action.devMode)) return state;
             const pack = getWordPack(action.packId);
             if (!pack) return state;
             const hasPack = state.run.ownedPackIds.includes(pack.id);
@@ -1123,7 +1158,7 @@ export function gameReducer(state, action) {
         }
 
         case "HOST_SET_CONSTRAINTS": {
-            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            if (state.screen !== "game" || !state.run || (state.run.mode !== "host" && !action.devMode)) return state;
             const prev = state.run.constraints;
             let disabledWordIds = [...prev.disabledWordIds];
             if (action.clearDisabled) {
@@ -1218,7 +1253,11 @@ export function gameReducer(state, action) {
             }
 
             const health = Math.max(0, baseRun.health - 1);
-            const failedRun = { ...baseRun, health };
+            const failedRun = {
+                ...baseRun,
+                health,
+                wrongGuesses: (baseRun.wrongGuesses || 0) + 1
+            };
             const noResources = !action.waiveBandwidth && failedRun.bandwidth < getBandwidthCost(failedRun, 1);
 
             if (health <= 0 || noResources) {
@@ -1268,7 +1307,7 @@ export function gameReducer(state, action) {
         }
 
         case "HOST_SKIP_TO_NEXT": {
-            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            if (state.screen !== "game" || !state.run || (state.run.mode !== "host" && !action.devMode)) return state;
             if (state.run.levelIndex >= state.run.levels.length - 1) {
                 return finishRun(state, state.run);
             }
@@ -1276,7 +1315,7 @@ export function gameReducer(state, action) {
         }
 
         case "HOST_FINISH_RUN": {
-            if (state.screen !== "game" || !state.run || state.run.mode !== "host") return state;
+            if (state.screen !== "game" || !state.run || (state.run.mode !== "host" && !action.devMode)) return state;
             return finishRun(state, state.run);
         }
 
@@ -1319,15 +1358,8 @@ export function isResumableState(saved) {
     if (saved.phase === "challenge-allocate") return false;
     const mode = saved.run.mode === "challenge" ? "challenge" : (saved.run.mode === "host" ? "host" : "normal");
     if (!Array.isArray(saved.run.levels)) return false;
-    if (mode === "host") {
-        if (saved.run.levels.length < 1 || saved.run.levels.length > 15) return false;
-        return saved.run.levels.every((lvl) => lvl && typeof lvl.concept === "string" && lvl.concept.length > 0);
-    }
-    const expectedCount = getLevelCount(mode);
-    if (saved.run.levels.length !== expectedCount) return false;
-    const { catalog } = getTargetPool(mode);
-    const levelById = new Map(catalog.map((item) => [item.id, item]));
-    return saved.run.levels.every((lvl) => lvl && levelById.has(lvl.id));
+    if (saved.run.levels.length < 1 || saved.run.levels.length > 15) return false;
+    return saved.run.levels.every((lvl) => lvl && typeof lvl.concept === "string" && lvl.concept.length > 0);
 }
 
 export function saveGameState(state) {

@@ -491,3 +491,65 @@ test("Host mode supports custom targets, stats/level resize, pack/constraint tog
     assert.equal(state.phase, "complete");
     assert.equal(state.run.completedLevels.length, 1);
 });
+
+test("Sandbox AI preview verification evaluates guesses without deducting resources or advancing flow", () => {
+    let state = gameReducer(INITIAL_STATE, { type: "START_RUN", mode: "host", random: deterministicRandom });
+    const target = state.run.levels[0].concept;
+    state = gameReducer(state, { type: "ADD_WORD", wordId: "base-quality-0" });
+    state = gameReducer(state, { type: "ADD_WORD", wordId: "base-people-things-4" });
+    const beforeRun = { ...state.run };
+
+    // Verify AI hit in previewOnly mode
+    state = gameReducer(state, { type: "SUBMIT_STARTED", previewOnly: true });
+    assert.equal(state.phase, "evaluating");
+    state = gameReducer(state, { type: "EVALUATION_RECEIVED", guesses: [target, "伪", "空", "满", "缺"], previewOnly: true });
+    assert.equal(state.phase, "result");
+    assert.equal(state.result.status, "success");
+    assert.equal(state.result.previewOnly, true);
+    assert.equal(state.run.bandwidth, beforeRun.bandwidth);
+    assert.equal(state.run.health, beforeRun.health);
+    assert.equal(state.run.attempts, beforeRun.attempts);
+    assert.equal(state.run.wordsTransmitted, beforeRun.wordsTransmitted);
+    assert.equal(state.run.cleared, beforeRun.cleared);
+    assert.equal(state.run.progress[0], "pending");
+
+    // Continuing returns straight to compose on the same level and draft (no reward/rest)
+    state = gameReducer(state, { type: "CONTINUE_RESULT" });
+    assert.equal(state.phase, "compose");
+    assert.equal(state.run.levelIndex, 0);
+    assert.equal(state.encounter.draft.length, 2);
+
+    // Verify AI miss in previewOnly mode does not lose health or bandwidth
+    const wrong = target === "伪" ? "空" : "伪";
+    state = gameReducer(state, { type: "SUBMIT_STARTED", previewOnly: true });
+    state = gameReducer(state, { type: "EVALUATION_RECEIVED", guesses: [wrong, "满", "缺", "停", "静"], previewOnly: true });
+    assert.equal(state.result.status, "failure");
+    assert.equal(state.result.previewOnly, true);
+    assert.equal(state.run.health, beforeRun.health);
+    assert.equal(state.run.bandwidth, beforeRun.bandwidth);
+    state = gameReducer(state, { type: "CONTINUE_RESULT" });
+    assert.equal(state.phase, "compose");
+});
+
+test("Developer mode enables console target/resource/pack controls in normal and challenge runs", () => {
+    let normal = gameReducer(INITIAL_STATE, { type: "START_RUN", mode: "normal", random: deterministicRandom });
+    const origNormalTarget = normal.run.levels[0].concept;
+    // Without devMode, console actions are ignored on normal mode
+    normal = gameReducer(normal, { type: "HOST_SET_TARGET", concept: "梦", gloss: "dream" });
+    assert.equal(normal.run.levels[0].concept, origNormalTarget);
+
+    // With devMode: true, normal mode allows changing target, resources, and packs
+    normal = gameReducer(normal, { type: "HOST_SET_TARGET", concept: "梦", gloss: "dream", devMode: true });
+    assert.equal(normal.run.levels[0].concept, "梦");
+    normal = gameReducer(normal, { type: "HOST_TOGGLE_PACK", packId: "wuxing", devMode: true });
+    assert.ok(normal.run.ownedPackIds.includes("wuxing"));
+    assert.equal(isResumableState(normal), true);
+
+    // Challenge mode with devMode: true
+    let chal = gameReducer(INITIAL_STATE, { type: "START_CHALLENGE_SETUP" });
+    chal = gameReducer(chal, { type: "CONFIRM_CHALLENGE_ALLOCATION", random: deterministicRandom });
+    chal = gameReducer(chal, { type: "SKIP_CHALLENGE_SWAP" });
+    chal = gameReducer(chal, { type: "HOST_SET_TARGET", concept: "喵", gloss: "meow", devMode: true });
+    assert.equal(chal.run.levels[0].concept, "喵");
+    assert.equal(isResumableState(chal), true);
+});

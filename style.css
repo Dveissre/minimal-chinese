@@ -1574,6 +1574,7 @@ body:not([data-phase="compose"]) .word-tile:not(.is-disabled) {
     margin-top: 6px;
 }
 
+.host-judge-left-btns,
 .host-judge-right-btns {
     display: flex;
     align-items: center;

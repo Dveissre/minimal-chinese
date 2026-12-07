@@ -61,6 +61,7 @@ const el = {};
 function cacheElements() {
     [
         "brand-btn",
+        "header-dev-panel-btn",
         "open-rules-btn",
         "open-settings-btn",
         "api-status-dot",
@@ -94,6 +95,7 @@ function cacheElements() {
         "draft-count",
         "clear-btn",
         "skip-btn",
+        "host-verify-ai-btn",
         "submit-btn",
         "lexicon-count",
         "word-bank",
@@ -178,6 +180,7 @@ function cacheElements() {
         "host-guess-4",
         "host-waive-bandwidth",
         "host-judge-ai-btn",
+        "host-judge-verify-ai-btn",
         "host-judge-hit-btn",
         "host-judge-submit-btn",
         "host-panel-overlay",
@@ -255,7 +258,10 @@ function draftText() {
 
 function dispatch(action, { persist = true } = {}) {
     const prevPhase = state.phase;
-    state = gameReducer(state, action);
+    const enrichedAction = action?.type?.startsWith("HOST_")
+        ? { ...action, devMode: Boolean(metaState.devMode) }
+        : action;
+    state = gameReducer(state, enrichedAction);
 
     if (
         state.screen === "summary"
@@ -335,7 +341,7 @@ function renderStartScreen() {
         } else if (isChallenge) {
             el["resume-game-btn"].textContent = `继续对局（挑战 · 第 ${levelNum} / ${saved.run.levels.length} 关）`;
         } else if (isHost) {
-            el["resume-game-btn"].textContent = `继续对局（主持 · 第 ${levelNum} / ${saved.run.levels.length} 关）`;
+            el["resume-game-btn"].textContent = `继续对局（沙盒 · 第 ${levelNum} / ${saved.run.levels.length} 关）`;
         } else {
             el["resume-game-btn"].textContent = `继续对局（第 ${levelNum} / ${saved.run.levels.length} 关）`;
         }
@@ -358,7 +364,7 @@ function renderRunHeader() {
     const isChallenge = run.mode === "challenge";
     const isHost = run.mode === "host";
     const isFinale = isChallenge && run.levelIndex >= 10;
-    const modePrefix = isChallenge ? (isFinale ? "挑战 · 终局 · " : "挑战 · ") : (isHost ? "主持 · " : "");
+    const modePrefix = isChallenge ? (isFinale ? "挑战 · 终局 · " : "挑战 · ") : (isHost ? "沙盒 · " : "");
 
     el["level-label"].textContent = `${modePrefix}第 ${String(levelNumber).padStart(2, "0")} / ${run.levels.length} 关`;
     el["host-toolbar"].hidden = !isHost;
@@ -537,6 +543,9 @@ function renderComposer() {
     el["skip-btn"].disabled = isEvaluating || run.skips <= 0;
     el["skip-btn"].textContent = `换题（${run.skips}）`;
     const isHost = run.mode === "host";
+    el["host-verify-ai-btn"].hidden = !isHost;
+    el["host-verify-ai-btn"].disabled = isEvaluating || draft.length === 0;
+    el["host-verify-ai-btn"].textContent = isEvaluating ? "验证中…" : "仅验证 AI";
     const submitLabel = el["submit-btn"].querySelector(".btn-label");
     if (submitLabel) {
         submitLabel.textContent = isHost ? "录入猜测" : "发送给 AI";
@@ -855,7 +864,18 @@ function renderResultModal() {
     el["result-title"].classList.toggle("is-success", isSuccess);
     el["result-title"].classList.toggle("is-failure", !isSuccess);
 
-    if (isSuccess) {
+    if (result.previewOnly) {
+        el["result-detail"].hidden = false;
+        if (isSuccess) {
+            el["result-detail"].textContent = "仅 AI 验证：已命中，未扣除资源且不推进流程。";
+        } else {
+            const nearMissNote = result.matchedGuess
+                ? `（虽落在第 ${result.guesses.indexOf(result.matchedGuess) + 1} 位，但超出当前 Top ${result.maxGuessRank} 窗口）`
+                : "";
+            el["result-detail"].textContent = `仅 AI 验证：未命中，未扣除资源且不推进流程。${nearMissNote}`;
+        }
+        el["result-action-btn"].textContent = "返回";
+    } else if (isSuccess) {
         el["result-detail"].textContent = "";
         el["result-detail"].hidden = true;
         if (state.run.levelIndex >= state.run.levels.length - 1) {
@@ -1141,6 +1161,12 @@ function render() {
     el["summary-screen"].hidden = state.screen !== "summary";
 
     renderApiStatus();
+    el["header-dev-panel-btn"].hidden = !(
+        showGameUi
+        && state.run
+        && state.run.mode !== "host"
+        && metaState.devMode
+    );
 
     if (showStartUi) {
         renderStartScreen();
@@ -1164,7 +1190,7 @@ function render() {
     updateModalBodyClass();
 }
 
-async function submitToAi() {
+async function submitToAi({ previewOnly = false } = {}) {
     if (state.phase !== "compose") return;
     if (!isApiConfigured(apiConfig)) {
         openSettingsModal("请先配置 AI 接口（填写自己的 API Key，或在 src/config.js 中填入默认免费代理地址）。");
@@ -1174,13 +1200,13 @@ async function submitToAi() {
     const description = draftText();
     if (!description) return;
 
-    const aiMode = state.run?.mode === "host"
-        ? (state.run.hostPoolMode || "normal")
-        : (state.run?.mode || "normal");
-    dispatch({ type: "SUBMIT_STARTED" });
+    const aiMode = state.run?.hostPoolMode
+        || (state.run?.mode === "challenge" ? "challenge" : "normal");
+    const usePreview = Boolean(previewOnly && state.run?.mode === "host");
+    dispatch({ type: "SUBMIT_STARTED", previewOnly: usePreview });
     try {
         const guesses = await requestGuesses(description, apiConfig, { mode: aiMode });
-        dispatch({ type: "EVALUATION_RECEIVED", guesses });
+        dispatch({ type: "EVALUATION_RECEIVED", guesses, previewOnly: usePreview });
     } catch (error) {
         dispatch({ type: "SUBMIT_FAILED", message: error?.message || "AI 猜词失败，请重试。" });
     }
@@ -1220,7 +1246,9 @@ function openHostJudgeModal() {
         input.value = "";
     });
     el["host-waive-bandwidth"].checked = false;
-    el["host-judge-ai-btn"].hidden = !isApiConfigured(apiConfig) || !clue;
+    const canCallAi = isApiConfigured(apiConfig) && Boolean(clue);
+    el["host-judge-ai-btn"].hidden = !canCallAi;
+    el["host-judge-verify-ai-btn"].hidden = !canCallAi;
     el["host-judge-overlay"].hidden = false;
     updateModalBodyClass();
     el["host-guess-0"].focus();
@@ -1231,8 +1259,12 @@ function closeHostJudgeModal() {
     updateModalBodyClass();
 }
 
+function canUseControlPanel() {
+    return Boolean(state.run && (state.run.mode === "host" || metaState.devMode));
+}
+
 function openHostPanel(tab = activeHostTab) {
-    if (state.run?.mode !== "host") return;
+    if (!canUseControlPanel()) return;
     activeHostTab = tab;
     el["host-panel-overlay"].hidden = false;
     renderHostPanelContent();
@@ -1246,7 +1278,7 @@ function closeHostPanel() {
 
 function renderHostPanelContent() {
     const run = state.run;
-    if (!run || run.mode !== "host") return;
+    if (!run || !canUseControlPanel()) return;
 
     const tabs = ["target", "stats", "packs", "disabled"];
     tabs.forEach((tab) => {
@@ -1255,7 +1287,7 @@ function renderHostPanelContent() {
     });
 
     if (activeHostTab === "target") {
-        el["host-pool-select"].value = run.hostPoolMode || "normal";
+        el["host-pool-select"].value = run.hostPoolMode || (run.mode === "challenge" ? "challenge" : "normal");
         renderHostTargetGrid();
     } else if (activeHostTab === "stats") {
         el["host-stat-health"].value = String(run.health);
@@ -1314,7 +1346,8 @@ function renderHostPanelContent() {
 function renderHostTargetGrid() {
     const query = el["host-target-search"].value.trim().toLowerCase();
     const currentConcept = currentLevel()?.concept || "";
-    const catalog = (state.run?.hostPoolMode || "normal") === "challenge"
+    const activePool = state.run?.hostPoolMode || (state.run?.mode === "challenge" ? "challenge" : "normal");
+    const catalog = activePool === "challenge"
         ? CHALLENGE_LEVEL_CATALOG
         : LEVEL_CATALOG;
     const filtered = catalog.filter((item) => {
@@ -1581,6 +1614,7 @@ function bindEvents() {
         }
     });
 
+    el["header-dev-panel-btn"].addEventListener("click", () => openHostPanel());
     el["open-host-panel-btn"].addEventListener("click", () => openHostPanel());
     el["host-snapshot-btn"].addEventListener("click", async () => {
         const run = state.run;
@@ -1676,6 +1710,13 @@ function bindEvents() {
     el["host-judge-ai-btn"].addEventListener("click", () => {
         closeHostJudgeModal();
         submitToAi();
+    });
+    el["host-judge-verify-ai-btn"].addEventListener("click", () => {
+        closeHostJudgeModal();
+        submitToAi({ previewOnly: true });
+    });
+    el["host-verify-ai-btn"].addEventListener("click", () => {
+        submitToAi({ previewOnly: true });
     });
 
     // Host Control Panel Modal
@@ -1896,7 +1937,7 @@ function bindEvents() {
             el["rules-dev-status"].textContent = message;
             el["rules-dev-status"].hidden = false;
         } else if (active) {
-            el["rules-dev-status"].textContent = "开发者模式已开启 · 主持模式已开放";
+            el["rules-dev-status"].textContent = "开发者模式已开启 · 沙盒与后台已开放";
             el["rules-dev-status"].hidden = false;
         } else {
             el["rules-dev-status"].textContent = "";
@@ -1923,7 +1964,11 @@ function bindEvents() {
             const nextDevMode = !metaState.devMode;
             metaState = { ...metaState, devMode: nextDevMode };
             saveMetaState(metaState);
-            renderRulesDevStatus(nextDevMode ? "已进入开发者模式 · 主持模式已开放" : "已退出开发者模式");
+            renderRulesDevStatus(nextDevMode ? "已进入开发者模式 · 沙盒与后台已开放" : "已退出开发者模式");
+            if (!nextDevMode && state.run?.mode !== "host") {
+                closeHostPanel();
+            }
+            render();
         }
     });
     el["open-rules-btn"].addEventListener("click", openRules);
