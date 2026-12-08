@@ -1805,8 +1805,19 @@ body:not([data-phase="compose"]) .word-tile:not(.is-disabled) {
     text-decoration: line-through;
 }
 
-#share-overlay {
+#share-overlay,
+#dev-auth-overlay {
     z-index: 120;
+}
+
+.dev-auth-card {
+    max-width: 360px;
+}
+
+.dev-auth-form {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
 }
 
 .share-card {

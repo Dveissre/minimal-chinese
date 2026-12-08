@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import test from "node:test";
+import { DEV_PASSCODE_SHA256, sha256FallbackHex, sha256Hex, verifyDevPasscode } from "../src/config.js";
 import {
     CHALLENGE_POINT_BUDGET,
     INITIAL_STATE,
+    PRACTICE_AI_RATE_LIMIT,
     canAffordWordPack,
+    checkPracticeAiRateLimit,
     gameReducer,
     getPenaltyPreview,
     getSwappableBaseWordIds,
@@ -552,4 +556,51 @@ test("Developer mode enables console target/resource/pack controls in normal and
     chal = gameReducer(chal, { type: "HOST_SET_TARGET", concept: "喵", gloss: "meow", devMode: true });
     assert.equal(chal.run.levels[0].concept, "喵");
     assert.equal(isResumableState(chal), true);
+});
+
+test("Developer passcode SHA-256 hashing and pure-JS fallback match Node crypto", async () => {
+    for (const sample of ["", "abc", "简而言之", "0123456789".repeat(12)]) {
+        const expected = createHash("sha256").update(sample, "utf8").digest("hex");
+        assert.equal(sha256FallbackHex(sample), expected);
+        assert.equal(await sha256Hex(sample), expected);
+    }
+    assert.match(DEV_PASSCODE_SHA256, /^[0-9a-f]{64}$/);
+    assert.equal(await verifyDevPasscode(""), false);
+    assert.equal(await verifyDevPasscode("wrong-passcode"), false);
+});
+
+test("Practice restricted sandbox blocks manual judge and enforces 6 req/min AI rate limit", () => {
+    let state = gameReducer(INITIAL_STATE, {
+        type: "START_RUN",
+        mode: "host",
+        sandboxRestricted: true,
+        random: deterministicRandom
+    });
+    assert.equal(state.run.sandboxRestricted, true);
+
+    // Manual guess entry is rejected in restricted sandbox
+    state = gameReducer(state, { type: "ADD_WORD", wordId: sampleWordId });
+    const afterManual = gameReducer(state, {
+        type: "HOST_MANUAL_EVALUATE",
+        guesses: [state.run.levels[0].concept, "×", "×", "×", "×"],
+        waiveBandwidth: true
+    });
+    assert.equal(afterManual, state);
+    assert.equal(afterManual.phase, "compose");
+
+    // 6 requests within 60s are allowed; 7th is blocked with retryAfterSec; expires cleanly after 60s
+    const t0 = 1_000_000;
+    const ts = [t0, t0 + 5_000, t0 + 10_000, t0 + 15_000, t0 + 20_000];
+    assert.equal(checkPracticeAiRateLimit(ts, t0 + 25_000).allowed, true);
+    assert.equal(checkPracticeAiRateLimit(ts, t0 + 25_000).remaining, 1);
+
+    const tsFull = [...ts, t0 + 25_000];
+    assert.equal(tsFull.length, PRACTICE_AI_RATE_LIMIT);
+    const blocked = checkPracticeAiRateLimit(tsFull, t0 + 30_000);
+    assert.equal(blocked.allowed, false);
+    assert.equal(blocked.retryAfterSec, 30);
+
+    const recovered = checkPracticeAiRateLimit(tsFull, t0 + 60_001);
+    assert.equal(recovered.allowed, true);
+    assert.equal(recovered.remaining, 1);
 });

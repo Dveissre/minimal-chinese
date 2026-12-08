@@ -1,9 +1,12 @@
+import { verifyDevPasscode } from "./config.js";
 import {
     CHALLENGE_POINT_BUDGET,
     CHALLENGE_SETUP_PHASES,
     CHALLENGE_SWAP_PLAYER_COUNT,
     INITIAL_STATE,
+    PRACTICE_AI_RATE_LIMIT,
     canAffordWordPack,
+    checkPracticeAiRateLimit,
     clearSavedGameState,
     gameReducer,
     getBandwidthCost,
@@ -11,7 +14,9 @@ import {
     getSwappableBaseWordIds,
     getWordPackCost,
     loadMetaState,
+    loadPracticeAiTimestamps,
     loadSavedGameState,
+    recordPracticeAiTimestamp,
     saveGameState,
     saveMetaState
 } from "./game-state.js";
@@ -122,6 +127,7 @@ function cacheElements() {
         "choose-normal-btn",
         "choose-challenge-btn",
         "choose-host-btn",
+        "host-mode-note",
         "challenge-lock-note",
         "challenge-overlay",
         "challenge-modal-card",
@@ -239,8 +245,16 @@ function cacheElements() {
         "save-api-btn",
         "rules-overlay",
         "close-rules-btn",
+        "rules-tiles",
         "rules-dev-trigger",
-        "rules-dev-status"
+        "rules-dev-status",
+        "dev-auth-overlay",
+        "close-dev-auth-btn",
+        "dev-auth-form",
+        "dev-passcode-input",
+        "dev-auth-feedback",
+        "cancel-dev-auth-btn",
+        "confirm-dev-auth-btn"
     ].forEach((id) => {
         el[id] = document.getElementById(id);
     });
@@ -299,19 +313,26 @@ function updateModalBodyClass() {
         || !el["share-overlay"].hidden
         || !el["host-judge-overlay"].hidden
         || !el["host-panel-overlay"].hidden
-        || !el["rules-overlay"].hidden;
+        || !el["rules-overlay"].hidden
+        || !el["dev-auth-overlay"].hidden;
     document.body.classList.toggle("modal-open", anyOpen);
+}
+
+function isRestrictedSandbox(run = state.run) {
+    return Boolean(run?.mode === "host" && (run.sandboxRestricted || !metaState.devMode));
 }
 
 function openDifficultyModal() {
     const unlocked = Boolean(metaState.challengeUnlocked);
     const devMode = Boolean(metaState.devMode);
+    const canSandbox = devMode || Boolean(metaState.practiceMode);
     el["choose-challenge-btn"].disabled = !unlocked;
     el["challenge-lock-note"].hidden = unlocked;
-    el["choose-host-btn"].hidden = !devMode;
-    el["difficulty-grid"].classList.toggle("choice-grid-3", devMode);
-    el["difficulty-grid"].classList.toggle("choice-grid-2", !devMode);
-    el["difficulty-modal-card"].classList.toggle("has-dev-mode", devMode);
+    el["choose-host-btn"].hidden = !canSandbox;
+    el["host-mode-note"].hidden = !canSandbox || devMode;
+    el["difficulty-grid"].classList.toggle("choice-grid-3", canSandbox);
+    el["difficulty-grid"].classList.toggle("choice-grid-2", !canSandbox);
+    el["difficulty-modal-card"].classList.toggle("has-dev-mode", canSandbox);
     el["difficulty-overlay"].hidden = false;
     updateModalBodyClass();
     el["difficulty-modal-card"].focus();
@@ -341,7 +362,8 @@ function renderStartScreen() {
         } else if (isChallenge) {
             el["resume-game-btn"].textContent = `继续对局（挑战 · 第 ${levelNum} / ${saved.run.levels.length} 关）`;
         } else if (isHost) {
-            el["resume-game-btn"].textContent = `继续对局（沙盒 · 第 ${levelNum} / ${saved.run.levels.length} 关）`;
+            const label = saved.run.sandboxRestricted ? "演练" : "沙盒";
+            el["resume-game-btn"].textContent = `继续对局（${label} · 第 ${levelNum} / ${saved.run.levels.length} 关）`;
         } else {
             el["resume-game-btn"].textContent = `继续对局（第 ${levelNum} / ${saved.run.levels.length} 关）`;
         }
@@ -364,7 +386,8 @@ function renderRunHeader() {
     const isChallenge = run.mode === "challenge";
     const isHost = run.mode === "host";
     const isFinale = isChallenge && run.levelIndex >= 10;
-    const modePrefix = isChallenge ? (isFinale ? "挑战 · 终局 · " : "挑战 · ") : (isHost ? "沙盒 · " : "");
+    const hostPrefix = isRestrictedSandbox(run) ? "演练 · " : "沙盒 · ";
+    const modePrefix = isChallenge ? (isFinale ? "挑战 · 终局 · " : "挑战 · ") : (isHost ? hostPrefix : "");
 
     el["level-label"].textContent = `${modePrefix}第 ${String(levelNumber).padStart(2, "0")} / ${run.levels.length} 关`;
     el["host-toolbar"].hidden = !isHost;
@@ -543,14 +566,15 @@ function renderComposer() {
     el["skip-btn"].disabled = isEvaluating || run.skips <= 0;
     el["skip-btn"].textContent = `换题（${run.skips}）`;
     const isHost = run.mode === "host";
+    const allowManualJudge = isHost && !isRestrictedSandbox(run);
     el["host-verify-ai-btn"].hidden = !isHost;
     el["host-verify-ai-btn"].disabled = isEvaluating || draft.length === 0;
     el["host-verify-ai-btn"].textContent = isEvaluating ? "验证中…" : "仅验证 AI";
     const submitLabel = el["submit-btn"].querySelector(".btn-label");
     if (submitLabel) {
-        submitLabel.textContent = isHost ? "录入猜测" : "发送给 AI";
+        submitLabel.textContent = allowManualJudge ? "录入猜测" : "发送给 AI";
     }
-    el["submit-btn"].disabled = isHost
+    el["submit-btn"].disabled = allowManualJudge
         ? isEvaluating
         : (isEvaluating || draft.length === 0 || draft.length > run.bandwidth);
 }
@@ -1200,6 +1224,21 @@ async function submitToAi({ previewOnly = false } = {}) {
     const description = draftText();
     if (!description) return;
 
+    if (isRestrictedSandbox(state.run)) {
+        const rate = checkPracticeAiRateLimit(loadPracticeAiTimestamps());
+        if (!rate.allowed) {
+            dispatch(
+                {
+                    type: "SET_ERROR",
+                    message: `演练模式 AI 请求限制为 ${PRACTICE_AI_RATE_LIMIT} 次/分钟，请 ${rate.retryAfterSec} 秒后再试。`
+                },
+                { persist: false }
+            );
+            return;
+        }
+        recordPracticeAiTimestamp();
+    }
+
     const aiMode = state.run?.hostPoolMode
         || (state.run?.mode === "challenge" ? "challenge" : "normal");
     const usePreview = Boolean(previewOnly && state.run?.mode === "host");
@@ -1214,7 +1253,7 @@ async function submitToAi({ previewOnly = false } = {}) {
 
 async function handleSubmit() {
     if (state.phase !== "compose") return;
-    if (state.run?.mode === "host") {
+    if (state.run?.mode === "host" && !isRestrictedSandbox(state.run)) {
         openHostJudgeModal();
         return;
     }
@@ -1235,7 +1274,7 @@ function hostGuessInputs() {
 function openHostJudgeModal() {
     const run = state.run;
     const level = currentLevel();
-    if (!run || !level || run.mode !== "host") return;
+    if (!run || !level || run.mode !== "host" || isRestrictedSandbox(run)) return;
 
     const clue = draftText();
     el["host-judge-clue"].textContent = clue ? `${clue}（${state.encounter.draft.length} 字）` : "（空）";
@@ -1498,12 +1537,16 @@ function bindEvents() {
     });
 
     el["choose-host-btn"].addEventListener("click", () => {
-        if (!metaState.devMode) return;
+        if (!metaState.devMode && !metaState.practiceMode) return;
         closeDifficultyModal();
         hostConcealTarget = false;
         renderedLexiconKey = null;
         clearSavedGameState();
-        dispatch({ type: "START_RUN", mode: "host" });
+        dispatch({
+            type: "START_RUN",
+            mode: "host",
+            sandboxRestricted: !metaState.devMode
+        });
     });
 
     el["cancel-challenge-setup-btn"].addEventListener("click", () => {
@@ -1553,7 +1596,11 @@ function bindEvents() {
             if (currentMode === "challenge") {
                 dispatch({ type: "START_CHALLENGE_SETUP", fromAbandon: true }, { persist: false });
             } else {
-                dispatch({ type: "START_RUN", mode: currentMode });
+                dispatch({
+                    type: "START_RUN",
+                    mode: currentMode,
+                    sandboxRestricted: currentMode === "host" && !metaState.devMode
+                });
             }
         }
     });
@@ -1929,47 +1976,115 @@ function bindEvents() {
         closeSettingsModal();
     });
 
-    // Rules Modal (+ hidden 3-click "我" developer mode toggle for Host Mode)
-    let rulesDevClicks = 0;
+    // Rules Modal (+ hidden triggers: "你知我知" -> Dev Mode w/ SHA-256 passcode; "我我我" -> Practice Mode restricted sandbox)
+    let rulesClickHistory = "";
     const renderRulesDevStatus = (message = "") => {
-        const active = Boolean(metaState.devMode);
+        const devActive = Boolean(metaState.devMode);
+        const practiceActive = Boolean(metaState.practiceMode);
         if (message) {
             el["rules-dev-status"].textContent = message;
             el["rules-dev-status"].hidden = false;
-        } else if (active) {
-            el["rules-dev-status"].textContent = "开发者模式已开启 · 沙盒与后台已开放";
+        } else if (devActive) {
+            el["rules-dev-status"].textContent = "开发者模式已开启 · 完整沙盒与后台已开放";
+            el["rules-dev-status"].hidden = false;
+        } else if (practiceActive) {
+            el["rules-dev-status"].textContent = "演练模式已开启 · 限制沙盒已开放（6次/分）";
             el["rules-dev-status"].hidden = false;
         } else {
             el["rules-dev-status"].textContent = "";
             el["rules-dev-status"].hidden = true;
         }
-        el["rules-dev-status"].classList.toggle("is-active", active);
-        el["rules-dev-trigger"].classList.toggle("is-dev-flash", active);
+        el["rules-dev-status"].classList.toggle("is-active", devActive || practiceActive);
+        el["rules-dev-trigger"].classList.toggle("is-dev-flash", devActive || practiceActive);
     };
     const openRules = () => {
-        rulesDevClicks = 0;
+        rulesClickHistory = "";
         renderRulesDevStatus();
         el["rules-overlay"].hidden = false;
         updateModalBodyClass();
     };
     const closeRules = () => {
-        rulesDevClicks = 0;
+        rulesClickHistory = "";
         el["rules-overlay"].hidden = true;
         updateModalBodyClass();
     };
-    el["rules-dev-trigger"].addEventListener("click", () => {
-        rulesDevClicks += 1;
-        if (rulesDevClicks >= 3) {
-            rulesDevClicks = 0;
-            const nextDevMode = !metaState.devMode;
-            metaState = { ...metaState, devMode: nextDevMode };
-            saveMetaState(metaState);
-            renderRulesDevStatus(nextDevMode ? "已进入开发者模式 · 沙盒与后台已开放" : "已退出开发者模式");
-            if (!nextDevMode && state.run?.mode !== "host") {
-                closeHostPanel();
+    const openDevAuthModal = () => {
+        el["dev-passcode-input"].value = "";
+        el["dev-auth-feedback"].textContent = "";
+        el["dev-auth-overlay"].hidden = false;
+        updateModalBodyClass();
+        el["dev-passcode-input"].focus();
+    };
+    const closeDevAuthModal = () => {
+        el["dev-passcode-input"].value = "";
+        el["dev-auth-feedback"].textContent = "";
+        el["dev-auth-overlay"].hidden = true;
+        updateModalBodyClass();
+    };
+    el["rules-tiles"].addEventListener("click", (event) => {
+        const tile = event.target.closest(".rules-tile");
+        if (!tile) return;
+        const ch = tile.textContent.trim();
+        if (!ch) return;
+        rulesClickHistory = (rulesClickHistory + ch).slice(-8);
+
+        if (rulesClickHistory.endsWith("你知我知")) {
+            rulesClickHistory = "";
+            if (metaState.devMode) {
+                metaState = { ...metaState, devMode: false };
+                saveMetaState(metaState);
+                renderRulesDevStatus("已退出开发者模式");
+                if (state.run?.mode !== "host") {
+                    closeHostPanel();
+                }
+                closeHostJudgeModal();
+                render();
+            } else {
+                openDevAuthModal();
             }
+        } else if (rulesClickHistory.endsWith("我我我")) {
+            rulesClickHistory = "";
+            const nextPractice = !metaState.practiceMode;
+            metaState = { ...metaState, practiceMode: nextPractice };
+            saveMetaState(metaState);
+            renderRulesDevStatus(
+                nextPractice
+                    ? "已进入演练模式 · 限制沙盒已开放（6次/分）"
+                    : "已退出演练模式"
+            );
             render();
         }
+    });
+    el["dev-auth-form"].addEventListener("submit", async (event) => {
+        event.preventDefault();
+        const raw = el["dev-passcode-input"].value.trim();
+        if (!raw) {
+            el["dev-auth-feedback"].textContent = "请输入口令";
+            el["dev-passcode-input"].focus();
+            return;
+        }
+        el["confirm-dev-auth-btn"].disabled = true;
+        try {
+            const ok = await verifyDevPasscode(raw);
+            if (!ok) {
+                el["dev-auth-feedback"].textContent = "口令错误";
+                el["dev-passcode-input"].select();
+                el["dev-passcode-input"].focus();
+                return;
+            }
+            metaState = { ...metaState, devMode: true };
+            saveMetaState(metaState);
+            closeDevAuthModal();
+            renderRulesDevStatus("已进入开发者模式 · 完整沙盒与后台已开放");
+            render();
+        } finally {
+            el["confirm-dev-auth-btn"].disabled = false;
+        }
+    });
+    el["close-dev-auth-btn"].addEventListener("click", closeDevAuthModal);
+    el["cancel-dev-auth-btn"].addEventListener("click", closeDevAuthModal);
+    el["dev-auth-overlay"].addEventListener("click", (event) => {
+        if (event.target === el["dev-auth-overlay"]) closeDevAuthModal();
     });
     el["open-rules-btn"].addEventListener("click", openRules);
     el["close-rules-btn"].addEventListener("click", closeRules);
@@ -1980,6 +2095,10 @@ function bindEvents() {
     // Keyboard shortcuts
     window.addEventListener("keydown", (event) => {
         if (event.key === "Escape") {
+            if (!el["dev-auth-overlay"].hidden) {
+                closeDevAuthModal();
+                return;
+            }
             if (!el["settings-overlay"].hidden) closeSettingsModal();
             if (!el["share-overlay"].hidden) closeShareModal();
             if (!el["host-judge-overlay"].hidden) closeHostJudgeModal();
@@ -1999,6 +2118,7 @@ function bindEvents() {
             || !el["host-judge-overlay"].hidden
             || !el["host-panel-overlay"].hidden
             || !el["rules-overlay"].hidden
+            || !el["dev-auth-overlay"].hidden
             || !el["difficulty-overlay"].hidden
             || !el["challenge-overlay"].hidden
             || !el["result-overlay"].hidden

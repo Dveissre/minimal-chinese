@@ -15,6 +15,9 @@ import {
 
 export const SAVE_STORAGE_KEY = "minimal-chinese:run-state:v1";
 export const META_STORAGE_KEY = "minimal-chinese:meta:v1";
+export const PRACTICE_AI_RATE_STORAGE_KEY = "minimal-chinese:practice-ai-rate:v1";
+export const PRACTICE_AI_RATE_LIMIT = 6;
+export const PRACTICE_AI_WINDOW_MS = 60_000;
 
 export const CHALLENGE_POINT_BUDGET = 12;
 export const CHALLENGE_DEFAULT_ALLOCATION = Object.freeze({
@@ -60,6 +63,7 @@ export function createRun(
     {
         mode = "normal",
         hostPoolMode = "normal",
+        sandboxRestricted = false,
         startingHealth = RUN_CONFIG.startingHealth,
         startingSkips = RUN_CONFIG.startingSkips,
         startingBandwidth = RUN_CONFIG.startingBandwidth,
@@ -78,6 +82,7 @@ export function createRun(
     return {
         mode: runMode,
         hostPoolMode: runMode === "host" ? resolvedHostPool : null,
+        sandboxRestricted: runMode === "host" ? Boolean(sandboxRestricted) : false,
         levels,
         levelIndex: 0,
         health: startingHealth,
@@ -355,6 +360,7 @@ export function gameReducer(state, action) {
                 phase: "compose",
                 run: createRun(random, {
                     mode: action.mode || "normal",
+                    sandboxRestricted: Boolean(action.sandboxRestricted),
                     startingHealth: action.startingHealth,
                     startingSkips: action.startingSkips,
                     startingBandwidth: action.startingBandwidth,
@@ -1197,7 +1203,13 @@ export function gameReducer(state, action) {
         }
 
         case "HOST_MANUAL_EVALUATE": {
-            if (state.screen !== "game" || state.phase !== "compose" || !state.run || state.run.mode !== "host") {
+            if (
+                state.screen !== "game"
+                || state.phase !== "compose"
+                || !state.run
+                || state.run.mode !== "host"
+                || state.run.sandboxRestricted
+            ) {
                 return state;
             }
             const guesses = Array.from({ length: 5 }, (_, i) => {
@@ -1327,14 +1339,15 @@ export function gameReducer(state, action) {
 export function loadMetaState() {
     try {
         const raw = window.localStorage.getItem(META_STORAGE_KEY);
-        if (!raw) return { challengeUnlocked: false, devMode: false };
+        if (!raw) return { challengeUnlocked: false, devMode: false, practiceMode: false };
         const parsed = JSON.parse(raw);
         return {
             challengeUnlocked: Boolean(parsed?.challengeUnlocked),
-            devMode: Boolean(parsed?.devMode)
+            devMode: Boolean(parsed?.devMode),
+            practiceMode: Boolean(parsed?.practiceMode)
         };
     } catch {
-        return { challengeUnlocked: false, devMode: false };
+        return { challengeUnlocked: false, devMode: false, practiceMode: false };
     }
 }
 
@@ -1344,12 +1357,61 @@ export function saveMetaState(meta) {
             META_STORAGE_KEY,
             JSON.stringify({
                 challengeUnlocked: Boolean(meta?.challengeUnlocked),
-                devMode: Boolean(meta?.devMode)
+                devMode: Boolean(meta?.devMode),
+                practiceMode: Boolean(meta?.practiceMode)
             })
         );
     } catch {
         // Ignore storage errors
     }
+}
+
+let memoryPracticeAiTimestamps = [];
+
+export function checkPracticeAiRateLimit(timestamps, now = Date.now()) {
+    const active = (Array.isArray(timestamps) ? timestamps : [])
+        .filter((ts) => Number.isFinite(ts) && ts <= now + 1000 && now - ts < PRACTICE_AI_WINDOW_MS)
+        .sort((a, b) => a - b);
+    if (active.length >= PRACTICE_AI_RATE_LIMIT) {
+        const retryAfterSec = Math.max(1, Math.ceil((active[0] + PRACTICE_AI_WINDOW_MS - now) / 1000));
+        return {
+            allowed: false,
+            remaining: 0,
+            retryAfterSec,
+            activeTimestamps: active
+        };
+    }
+    return {
+        allowed: true,
+        remaining: PRACTICE_AI_RATE_LIMIT - active.length,
+        retryAfterSec: 0,
+        activeTimestamps: active
+    };
+}
+
+export function loadPracticeAiTimestamps(now = Date.now()) {
+    try {
+        const raw = window.localStorage.getItem(PRACTICE_AI_RATE_STORAGE_KEY);
+        if (!raw) return checkPracticeAiRateLimit(memoryPracticeAiTimestamps, now).activeTimestamps;
+        const parsed = JSON.parse(raw);
+        const active = checkPracticeAiRateLimit(parsed, now).activeTimestamps;
+        memoryPracticeAiTimestamps = active;
+        return active;
+    } catch {
+        return checkPracticeAiRateLimit(memoryPracticeAiTimestamps, now).activeTimestamps;
+    }
+}
+
+export function recordPracticeAiTimestamp(now = Date.now()) {
+    const active = loadPracticeAiTimestamps(now);
+    const next = [...active, now];
+    memoryPracticeAiTimestamps = next;
+    try {
+        window.localStorage.setItem(PRACTICE_AI_RATE_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+        // Ignore storage errors
+    }
+    return next;
 }
 
 export function isResumableState(saved) {

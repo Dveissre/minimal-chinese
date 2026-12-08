@@ -186,6 +186,7 @@
                 </button>
                 <button id="choose-host-btn" class="choice-card is-difficulty-card" type="button" hidden>
                     <span class="choice-title">沙盒</span>
+                    <span id="host-mode-note" class="difficulty-note" hidden>演练模式</span>
                 </button>
             </div>
         </div>
@@ -598,7 +599,7 @@
     <div id="rules-overlay" class="modal-overlay" hidden>
         <div class="modal-card rules-card" role="dialog" aria-modal="true" aria-label="玩法">
             <button id="close-rules-btn" class="icon-close rules-close" type="button" aria-label="关闭">×</button>
-            <div class="rules-tiles" aria-label="你说字欲我知">
+            <div id="rules-tiles" class="rules-tiles" aria-label="你说字欲我知">
                 <span class="rules-tile">你</span>
                 <span class="rules-tile">说</span>
                 <span class="rules-tile">字</span>
@@ -607,6 +608,24 @@
                 <span class="rules-tile">知</span>
             </div>
             <p id="rules-dev-status" class="rules-dev-status" aria-live="polite" hidden></p>
+        </div>
+    </div>
+
+    <!-- Developer Mode Passcode Verification Modal -->
+    <div id="dev-auth-overlay" class="modal-overlay" hidden>
+        <div class="modal-card dev-auth-card" role="dialog" aria-modal="true" aria-labelledby="dev-auth-title">
+            <div class="modal-head">
+                <h2 id="dev-auth-title">口令验证</h2>
+                <button id="close-dev-auth-btn" class="icon-close" type="button" aria-label="关闭">×</button>
+            </div>
+            <form id="dev-auth-form" class="dev-auth-form">
+                <input id="dev-passcode-input" class="input" type="password" autocomplete="off" placeholder="请输入开发者口令">
+                <p id="dev-auth-feedback" class="inline-message" aria-live="polite"></p>
+                <div class="modal-footer">
+                    <button id="cancel-dev-auth-btn" class="button button-outline" type="button">取消</button>
+                    <button id="confirm-dev-auth-btn" class="button button-primary" type="submit">确认</button>
+                </div>
+            </form>
         </div>
     </div>
 

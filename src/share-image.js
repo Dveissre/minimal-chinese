@@ -59,7 +59,7 @@ function drawEllipsisText(ctx, text, x, y, maxWidth) {
 export function buildSummarySubtitle(run, isVictory) {
     const modeLabel = run.mode === "challenge"
         ? "挑战"
-        : (run.mode === "host" ? "沙盒" : "普通");
+        : (run.mode === "host" ? (run.sandboxRestricted ? "演练" : "沙盒") : "普通");
     const line1 = [
         modeLabel,
         `通关 ${run.cleared} / ${run.levels.length}`,
@@ -322,7 +322,9 @@ export async function renderSummaryPoster({ run, isVictory, rows }) {
     ctx.font = `500 12px ${FONT_EN_SERIF}`;
     ctx.fillText("简而言之  ·  MINIMAL CHINESE", WIDTH / 2, footerY);
 
-    const modeTag = run.mode === "challenge" ? "挑战" : (run.mode === "host" ? "沙盒" : "普通");
+    const modeTag = run.mode === "challenge"
+        ? "挑战"
+        : (run.mode === "host" ? (run.sandboxRestricted ? "演练" : "沙盒") : "普通");
     const statusTag = isVictory ? "通关" : `第${run.levelIndex + 1}关`;
     const filename = `简而言之-${modeTag}-${statusTag}.png`;
 
@@ -442,7 +444,7 @@ export async function renderHostSnapshotPoster({
     ctx.textBaseline = "alphabetic";
     ctx.fillStyle = COLORS.ink;
     ctx.font = `700 22px ${FONT_SERIF}`;
-    ctx.fillText(`沙盒 · 第 ${String(run.levelIndex + 1).padStart(2, "0")} / ${run.levels.length} 关`, padX, y + 20);
+    ctx.fillText(`${run.sandboxRestricted ? "演练" : "沙盒"} · 第 ${String(run.levelIndex + 1).padStart(2, "0")} / ${run.levels.length} 关`, padX, y + 20);
 
     const stats = [
         { label: "配额", value: `${run.bandwidth} 字`, low: run.bandwidth <= 12 },
@@ -1318,7 +1320,9 @@ export async function renderResultPoster({
     ctx.strokeRect(16.5, 16.5, w - 33, totalH - 33);
 
     // Header
-    const modePrefix = run.mode === "challenge" ? "挑战 · " : (run.mode === "host" ? "沙盒 · " : "");
+    const modePrefix = run.mode === "challenge"
+        ? "挑战 · "
+        : (run.mode === "host" ? (run.sandboxRestricted ? "演练 · " : "沙盒 · ") : "");
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     ctx.fillStyle = COLORS.inkFaint;
